@@ -166,6 +166,8 @@ wait_for_file "$work/.env" "$interactive_pid" || {
 }
 [[ ! -e $tmp/services-started ]]
 printf 'continue\n' >"$gate"
+# This Darwin fixture leaves iTerm2 setup incomplete. Decline its diagnostic upload.
+printf 'n\n' >&9
 wait "$interactive_pid"
 test_processes=
 exec 9>&-
@@ -185,6 +187,7 @@ if grep -q 'buffered preparation output' "$tmp/interactive.out"; then
   exit 1
 fi
 grep -q 'Preparing optional Tailnet environment…' "$tmp/interactive.out"
+[[ $(grep -Fc '[Y/n]' "$tmp/interactive.out") -eq 1 ]]
 assert_no_preparation_artifacts
 
 # A completed worker remains owned by init while the j and Dock prompts are unanswered.
@@ -220,9 +223,8 @@ EOF
   printf 'n\n' >&8
   wait_for_file "$case_dir/dock-prompted" "$case_pid"
   printf '\n\n' >&8
-  if [[ $expected_status -ne 0 ]]; then
-    printf 'n\n' >&8
-  fi
+  # Decline diagnostics for both the incomplete workstation and the fatal worker failure.
+  printf 'n\n' >&8
   set +e
   wait "$case_pid"
   case_status=$?
@@ -238,8 +240,8 @@ EOF
   else
     [[ ! -e $case_dir/services-started && ! -e $case_dir/zsh.log ]]
     grep -q 'startup preparation failed (exit 19)' "$case_dir/output"
-    grep -Fq '[Y/n]' "$case_dir/output"
   fi
+  [[ $(grep -Fc '[Y/n]' "$case_dir/output") -eq 1 ]]
   assert_no_preparation_artifacts
 }
 
