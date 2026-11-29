@@ -39,17 +39,26 @@ cleanup_remote_staging() {
   [[ -z $remote_staging ]] || rm -rf "$remote_staging"
 }
 
-# SHA-256 of changed managed files from accepted a2838076abf01d03c02e672408adac51560a6c9b.
+# SHA-256 of changed managed files from accepted releases a2838076, 9017bb3 and 9f2303a3.
 # These are the exact downloaded bytes; user state is deliberately not an upgrade candidate.
 legacy_remote_digest() {
   case $1 in
     chrome-extension/README.md) printf '%s\n' 485cf8c9744eceaffb763e9073a172e27b8dcf844772abb7e7e6c47f057d538c ;;
     chrome-extension/popup.html) printf '%s\n' d6b62d955f29150b09a82c97e54b4e22df6cb3a4c3ba57447d2349b99afc0aef ;;
     docker-compose.yml) printf '%s\n' c0e711835fff709e12e3f477fe142e7166d40033283ccfcc050cecc4a070181c ;;
-    init.sh) printf '%s\n' 0744d9eee4fad347b85e884ea410949e720cae6c204d2b72638b863c94ac70ef ;;
+    init.sh) printf '%s\n' \
+      0744d9eee4fad347b85e884ea410949e720cae6c204d2b72638b863c94ac70ef \
+      4fafba7deb6b36c4b044acad574edf226d5d5cd35a15250da4ca651a1e7b15eb \
+      e7d10b25d1bad98479115479e863a13fe31334b9e42570e0554fc32ba6ca4c00 ;;
     justfile) printf '%s\n' da73643709c268bf88fa15ff7a6461db768e641f0a67918cf019962c6dec9979 ;;
+    lib/bootstrap-tools.sh) printf '%s\n' \
+      3b3947cd7f63edd3d55c955c384de08aa5298f268d0059d0e269c5fcaf35ae8c \
+      a5e1385e614c5a45a832b0eb30ea382da411d0e47f5bdf98d0a5b565627b78b4 ;;
+    lib/preparation.sh) printf '%s\n' 7a4a517da68f16bcfc77eddf173eb3c36d90155a2d80b9c2456eb43e59c717dc ;;
     lib/readiness.zsh) printf '%s\n' f11477ea0da88b7339f5706c110b968ff53d7baf3629326625fac73963e1c203 ;;
-    next-script.zsh) printf '%s\n' 47c9471ebbdb40c22bc93748386f8a6857f89bfc5cd5777197b65ca3682e4aee ;;
+    next-script.zsh) printf '%s\n' \
+      47c9471ebbdb40c22bc93748386f8a6857f89bfc5cd5777197b65ca3682e4aee \
+      f41d56ef0943ebac2a374c4a60a6c6ec44f9129eca7f9c94efa053974301200d ;;
     scripts/prepare-startup.sh) printf '%s\n' 1e8e6770c01458c97758ab323da2e5bbbbb05659b0d0b941254533f647e67b87 ;;
     scripts/tailnet-browser.sh) printf '%s\n' 373d0dcf3c681aec0f3e5afc4addca9804b4cb8ab348e09e9e0e449b7ba380d0 ;;
     sdk/setup.mts) printf '%s\n' b89278ee63e51eba4eb5de9a0a251bd508f1b163d609bb530f978f687668e250 ;;
@@ -92,7 +101,7 @@ remote_file_state() {
   else
     die "install sha256sum or shasum to identify the prior installer file $destination"
   fi
-  [[ ${digest%% *} == "$expected" ]] || refuse_remote_replacement "$destination"
+  grep -Fxq -- "${digest%% *}" <<< "$expected" || refuse_remote_replacement "$destination"
   printf '%s\n' predecessor
 }
 
@@ -268,6 +277,7 @@ init_run_log new
 . "$init_dir/lib/options.sh"
 . "$init_dir/lib/bootstrap-tools.sh"
 . "$init_dir/lib/auth.sh"
+workstation_incomplete=0
 trap finish_startup EXIT
 trap 'interrupt_startup 129' HUP
 trap 'interrupt_startup 130' INT
@@ -347,7 +357,6 @@ if [[ $tools_ready == 1 ]] && ensure_sdk_runtime; then
 fi
 
 macos_setup=0
-workstation_incomplete=0
 if [[ $(uname -s) == Darwin ]]; then
   macos_setup=$(choose_setup_option "${CODYSSEY_MACOS_SETUP:-}" 'Apply optional macOS keyboard, text and Dock preferences?')
 fi
@@ -404,10 +413,8 @@ start_installed_services() {
   # The installed startup (including readiness) has finished. An interactive
   # shell is not part of the installer transaction.
   exec 9>&-
-  if (( status )); then
-    trap - EXIT # The continuation already owns runtime failure diagnostics.
-    exit "$status"
-  fi
+  trap - EXIT # The continuation owns the runtime outcome and diagnostics.
+  if (( status )); then exit "$status"; fi
   if [[ -t 0 && -t 1 && ${CODYSSEY_INTERACTIVE_SHELL:-1} != 0 ]]; then exec zsh -i; fi
 }
 if [[ -t 0 ]]; then

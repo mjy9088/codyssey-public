@@ -91,16 +91,22 @@ restore_startup_terminal() {
   if command -v cleanup_auth_file >/dev/null 2>&1; then cleanup_auth_file; fi
 }
 
-finish_startup() {
-  local startup_result=$?
-  trap - EXIT
+report_startup_exit() {
+  local startup_result=$1
   if command -v log_event >/dev/null 2>&1; then log_event run "exit=$startup_result"; fi
   restore_startup_terminal
   cancel_startup_preparation
-  if [ "$startup_result" -ne 0 ] && [ "$startup_result" -lt 128 ] &&
+  if [ "$startup_result" -lt 128 ] &&
+    { [ "$startup_result" -ne 0 ] || [ "${workstation_incomplete:-0}" = 1 ]; } &&
     command -v offer_diagnostic_upload >/dev/null 2>&1; then
     offer_diagnostic_upload || true
   fi
+}
+
+finish_startup() {
+  local startup_result=$?
+  trap - EXIT
+  report_startup_exit "$startup_result"
   exit "$startup_result"
 }
 

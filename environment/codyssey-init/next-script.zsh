@@ -30,6 +30,7 @@ elif (( $# != 0 )); then
   exit 2
 fi
 
+workstation_incomplete=0
 trap finish_startup EXIT
 trap 'interrupt_startup 129' HUP
 trap 'interrupt_startup 130' INT
@@ -117,9 +118,13 @@ if [[ -n $result_path ]]; then
   printf '%s\n' "$tailnet_state" "$ui_url" "${auth_url:-}" >"$result_path"
 fi
 if (( prepared )) && [[ ${CODYSSEY_WORKSTATION_INCOMPLETE:-0} == 1 ]]; then
+  workstation_incomplete=1
   printf 'Workstation setup is incomplete. See the warnings above for details.\n' >&2
 fi
 printf 'Run the same init command again to choose setup options.\n'
 if [[ -t 0 && -t 1 && ${CODYSSEY_INTERACTIVE_SHELL:-1} != 0 ]]; then
+  # exec bypasses the EXIT trap. Finish reporting while setup owns the terminal.
+  report_startup_exit 0
+  trap - EXIT
   exec zsh -i
 fi

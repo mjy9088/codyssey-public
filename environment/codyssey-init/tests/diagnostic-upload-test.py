@@ -3,6 +3,7 @@ import errno
 import os
 import pty
 import select
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 PROMPT = b"[Y/n]"
+ZSH = shutil.which("zsh")
 
 
 def run_terminal(command, env, answer):
@@ -63,6 +65,7 @@ with tempfile.TemporaryDirectory() as directory:
         work,
         "docker",
         """case "$*" in
+  'compose up -d --no-build') [ "${PARTIAL_STARTUP:-0}" = 1 ] ;;
   'container ls --all '*) exit 0 ;;
   'compose ps --status running --services') printf 'tailscale\\ngost\\ntunnel-ui\\n' ;;
   'compose exec -T tailscale tailscale status --json') printf '{"BackendState":"Running"}\\n' ;;
@@ -95,6 +98,8 @@ printf '%s' "$UPLOAD_HTTP_STATUS"
         ("http-error", "1", b"\n", "302", 1, True),
         ("continuation", "1", b"Y\n", "204", 1, True),
         ("headless", "1", None, "204", 1, False),
+        ("partial", "1", b"\n", "204", 0, True),
+        ("partial-headless", "1", None, "204", 0, False),
         ("success", "0", None, "204", 0, False),
     ):
         home = work / case
@@ -115,8 +120,13 @@ printf '%s' "$UPLOAD_HTTP_STATUS"
             unrelated.write_text("synthetic unrelated file\n")
             env["CODYSSEY_RUN_LOG"] = str(unrelated)
             env["CODYSSEY_OPEN_BROWSER"] = "0"
-            command = ["zsh", str(REPO / "next-script.zsh"), "--prepared"]
-        if case == "headless":
+            command = [ZSH, str(REPO / "next-script.zsh"), "--prepared"]
+        if case.startswith("partial"):
+            env.update(PARTIAL_STARTUP="1", CODYSSEY_WORKSTATION_INCOMPLETE="1")
+            command = [ZSH, str(REPO / "next-script.zsh"), "--prepared"]
+            if answer is not None:
+                fake_tool(work, "zsh", 'printf "synthetic interactive shell\\n"\n')
+        if case in ("headless", "partial-headless"):
             result = subprocess.run(command, env=env, input=b"\n", capture_output=True)
             status, output = result.returncode, result.stdout + result.stderr
         else:
@@ -130,7 +140,9 @@ printf '%s' "$UPLOAD_HTTP_STATUS"
             payload = upload.read_bytes()
             assert b" to " + destination.read_bytes() + b"? " + PROMPT in output
             assert payload == log.read_bytes()
-            assert b"run exit=1" in payload
+            assert f"run exit={expected_exit}".encode() in payload
+            if case == "partial":
+                assert output.index(PROMPT) < output.index(b"synthetic interactive shell")
             assert b"synthetic private tool output" not in payload
             assert (b"Diagnostic log sent." in output) == (http_status == "204")
             assert (b"Could not send diagnostic log" in output) == (http_status != "204")
