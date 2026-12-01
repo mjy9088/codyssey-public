@@ -334,9 +334,8 @@ exec tart "$@"
         self.assertLess(commands.index(shutdown), commands.index(["stop", "synthetic-test"]))
         self.assertFalse(any(cmd[0] == "delete" for cmd in commands))
         self.assertIn("init.sh", names)
-        self.assertIn("verify-macos-setup.py", names)
-        # The guest must have every input needed to build its isolated check image.
-        self.assertIn("tests/managed-j-runtime.sh", names)
+        self.assertIn("setup.mjs", names)
+        self.assertIn("enable-korean.swift", names)
         self.assertIn("scripts/intel-macos-vm/guest_credential.py", names)
         self.assertIn("scripts/intel-macos-vm/run-unattended.sh", names)
         self.assertIn("mise.vm.toml", names)
@@ -618,7 +617,7 @@ test "$(fusion_selected_base)" = "$4"
             work = Path(directory)
             source = work / "source"
             shutil.copytree(ROOT, source, ignore=shutil.ignore_patterns(".git", "artifacts", ".env", "gost"))
-            (source / "tests/managed-j-runtime.sh").unlink()
+            (source / "tests/vm-guest-test.py").unlink()
             fakebin = work / "bin"
             fakebin.mkdir()
             log = work / "docker.log"
@@ -631,8 +630,8 @@ test "$(fusion_selected_base)" = "$4"
                          CHECK_DOCKER_LOG=str(log)), text=True, capture_output=True, timeout=10,
             )
             self.assertNotEqual(result.returncode, 0)
-            self.assertIn("managed-j-runtime.sh", result.stderr)
-            self.assertEqual(log.read_text().splitlines(), ["version"])
+            self.assertIn("vm-guest-test.py", result.stderr)
+            self.assertFalse(log.exists())
 
     def test_collision_never_stops_or_deletes_existing_vm(self):
         result, commands, _ = self.run_case("collision", ("--delete-on-success",))
@@ -776,8 +775,8 @@ class DesktopTransportTests(unittest.TestCase):
             self.assertLessEqual({
                 "scripts/verify-macos-vm.sh",
                 "scripts/vm-guest-path.sh",
-                "lib/bootstrap-tools.sh",
-                "lib/preparation.sh",
+                "init.sh",
+                "setup.mjs",
             }, set(archive.getnames()))
 
 

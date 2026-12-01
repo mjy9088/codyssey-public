@@ -7,79 +7,6 @@ func fail(_ message: String) -> Never {
     exit(1)
 }
 
-func configureShortcuts(verifyOnly: Bool) {
-    // Read the active WindowServer bindings, not just the saved preferences. These
-    // private symbols are available on the reference macOS environment; fail clearly
-    // if a future OS removes them. No event capture or accessibility access is used.
-    typealias GetHotKey = @convention(c) (Int32, UnsafeMutablePointer<UInt16>, UnsafeMutablePointer<UInt16>, UnsafeMutablePointer<UInt32>) -> Int32
-    typealias IsEnabled = @convention(c) (Int32) -> Bool
-    guard let library = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
-          let getAddress = dlsym(library, "CGSGetSymbolicHotKeyValue"),
-          let enabledAddress = dlsym(library, "CGSIsSymbolicHotKeyEnabled") else {
-        fail("live verification is unavailable on this macOS version; no settings were changed.")
-    }
-    let get = unsafeBitCast(getAddress, to: GetHotKey.self)
-    let enabled = unsafeBitCast(enabledAddress, to: IsEnabled.self)
-    let bindings: [(String, UInt32)] = [("60", 262144), ("61", 393216), ("64", 1048576), ("65", 1572864)]
-
-    func matches(_ identifier: String, _ expectedModifiers: UInt32) -> Bool {
-        let id = Int32(identifier)!
-        var character: UInt16 = 0, key: UInt16 = 0
-        var modifiers: UInt32 = 0
-        return get(id, &character, &key, &modifiers) == 0 &&
-            key == 49 && modifiers == expectedModifiers && enabled(id)
-    }
-
-    if !verifyOnly {
-        let domain = "com.apple.symbolichotkeys" as CFString
-        var keys = CFPreferencesCopyAppValue("AppleSymbolicHotKeys" as CFString, domain) as? [String: Any] ?? [:]
-        for (identifier, modifiers) in bindings {
-            keys[identifier] = ["enabled": true, "value": ["type": "standard", "parameters": [65535, 49, modifiers]]]
-        }
-        CFPreferencesSetAppValue("AppleSymbolicHotKeys" as CFString, keys as CFDictionary, domain)
-        guard CFPreferencesAppSynchronize(domain) else { fail("could not save symbolic hotkeys.") }
-        CFPreferencesSetAppValue("TISRomanSwitchState" as CFString, 0 as CFNumber, kCFPreferencesAnyApplication)
-        guard CFPreferencesAppSynchronize(kCFPreferencesAnyApplication) else { fail("could not disable Caps Lock switching.") }
-        // Register live values directly; activateSettings can restore stale
-        // bindings while preferences are being synchronized.
-        typealias SetHotKey = @convention(c) (Int32, UInt16, UInt16, UInt32) -> Int32
-        typealias SetEnabled = @convention(c) (Int32, Bool) -> Int32
-        guard let setAddress = dlsym(library, "CGSSetSymbolicHotKeyValue"),
-              let enableAddress = dlsym(library, "CGSSetSymbolicHotKeyEnabled") else {
-            fail("live shortcut registration is unavailable on this macOS version.")
-        }
-        let set = unsafeBitCast(setAddress, to: SetHotKey.self)
-        let setEnabled = unsafeBitCast(enableAddress, to: SetEnabled.self)
-        // The input-source approval flow can refresh live shortcuts while
-        // WindowServer is applying registrations. Retry only mismatched bindings.
-        let deadline = ProcessInfo.processInfo.systemUptime + 10
-        repeat {
-            for (identifier, modifiers) in bindings where !matches(identifier, modifiers) {
-                let id = Int32(identifier)!
-                guard set(id, 65535, 49, modifiers) == 0 else {
-                    fail("could not register shortcut \(identifier).")
-                }
-                guard setEnabled(id, true) == 0 else { fail("could not enable shortcut \(identifier).") }
-            }
-            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
-            if bindings.allSatisfy({ matches($0.0, $0.1) }) { break }
-        } while ProcessInfo.processInfo.systemUptime < deadline
-    }
-
-    for (identifier, expectedModifiers) in bindings {
-        let id = Int32(identifier)!
-        var character: UInt16 = 0, key: UInt16 = 0
-        var modifiers: UInt32 = 0
-        guard get(id, &character, &key, &modifiers) == 0,
-              key == 49, modifiers == expectedModifiers, enabled(id) else {
-            fail("binding \(identifier) was not applied in the active session (key \(key), modifiers \(modifiers), enabled \(enabled(id))).")
-        }
-    }
-    if verifyOnly {
-        print("Live shortcuts verified: Control-Space input switching; Command-Space Spotlight.")
-    }
-}
-
 func source(_ identifier: String, includeDisabled: Bool = true) -> TISInputSource? {
     let filter = [kTISPropertyInputSourceID as String: identifier] as CFDictionary
     guard let list = TISCreateInputSourceList(filter, includeDisabled) else { return nil }
@@ -183,11 +110,6 @@ struct ActivationTrace {
 }
 
 #if !CODYSSEY_INPUT_TEST
-if CommandLine.arguments.count == 2 && ["--shortcuts", "--verify-shortcuts"].contains(CommandLine.arguments[1]) {
-    configureShortcuts(verifyOnly: CommandLine.arguments[1] == "--verify-shortcuts")
-    exit(0)
-}
-
 if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--current-source" {
     let identifier = currentSourceID()
     guard !identifier.isEmpty else { fail("Current keyboard input source is unavailable.") }
@@ -233,14 +155,18 @@ if CommandLine.arguments.dropFirst().first == "--diagnose-gureum" {
 }
 
 guard CommandLine.arguments.count == 2 else {
-    fail("Usage: swift enable-korean.swift PATH_TO_GUREUM_APP | --shortcuts | --verify-shortcuts | --current-source | --diagnose-gureum {snapshot|retry-parent} | --wait-for-source {is|is-not} ID")
+    fail("Usage: swift enable-korean.swift PATH_TO_GUREUM_APP | --current-source | --diagnose-gureum {snapshot|retry-parent} | --wait-for-source {is|is-not} ID")
+}
+let app = URL(fileURLWithPath: CommandLine.arguments[1])
+guard let bundle = Bundle(url: app), bundle.bundleIdentifier == "org.youknowone.inputmethod.Gureum",
+      let executable = bundle.executablePath, FileManager.default.isExecutableFile(atPath: executable) else {
+    fail("Invalid preinstalled Gureum bundle.")
 }
 var trace = ActivationTrace()
 trace.observe()
 var parentStatus: OSStatus?
 if currentSourceID() != identifier {
-    let app = URL(fileURLWithPath: CommandLine.arguments[1]) as CFURL
-    let registrationStatus = TISRegisterInputSource(app)
+    let registrationStatus = TISRegisterInputSource(app as CFURL)
     trace.record("register returned \(registrationStatus)")
     trace.observe()
     guard registrationStatus == noErr else {
@@ -303,7 +229,7 @@ guard selected else {
     trace.observe()
     trace.write()
     func status(_ result: OSStatus?) -> String { result.map { String($0) } ?? "not requested" }
-    fail("Gureum Hangul selection was not confirmed within 120 seconds. Parent: \(inputState(parent)) (request \(status(parentStatus))). Hangul: \(inputState(identifier)) (request \(status(modeStatus)), selection \(status(selectionStatus))). Select Gureum in the desktop Input menu, then retry with bash macos-setup.sh --input-only.")
+    fail("Gureum Hangul selection was not confirmed within 120 seconds. Parent: \(inputState(parent)) (request \(status(parentStatus))). Hangul: \(inputState(identifier)) (request \(status(modeStatus)), selection \(status(selectionStatus))). Select Gureum in the desktop Input menu, then retry classroom-input.")
 }
 
 // Keep the existing Latin layout; remove the old Apple Korean sources only after

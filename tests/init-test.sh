@@ -89,16 +89,6 @@ empty_path=$tmp/empty
 mkdir "$empty_path"
 PATH=$empty_path /bin/sh "$root/init.sh" --help >"$tmp/help"
 grep -q 'Usage: sh init.sh' "$tmp/help" || fail 'help output missing usage'
-set +e
-PATH=$empty_path /bin/sh "$root/init.sh" --unknown >/dev/null 2>&1
-status=$?
-set -e
-[ "$status" -eq 2 ] || fail 'unsupported argument did not return status 2'
-set +e
-PATH=$empty_path /bin/sh "$root/init.sh" --help unexpected >/dev/null 2>&1
-status=$?
-set -e
-[ "$status" -eq 2 ] || fail 'extra arguments after help were ignored'
 
 fixture=$tmp/local
 mkdir -p "$fixture/environment/codyssey-init"
@@ -113,12 +103,12 @@ EOF
 set +e
 HOME=$tmp/home PATH=$fakebin:/usr/bin:/bin FAKE_BASH_LOG=$tmp/bash.log \
   FAKE_CURL_LOG=$tmp/curl.log LOCAL_MARKER=$tmp/local-marker \
-  /bin/sh "$fixture/init.sh" >"$tmp/local-output"
+  /bin/sh "$fixture/init.sh" github:owner/repo --run personal-task >"$tmp/local-output"
 status=$?
 set -e
 [ "$status" -eq 41 ] || fail 'local delegation status was not preserved'
 grep -qx delegated "$tmp/local-marker" || fail 'local environment init did not run'
-grep -qx "$fixture/environment/codyssey-init/init.sh" "$tmp/bash.log" || fail 'local init path argument differs'
+grep -Fxq "$fixture/environment/codyssey-init/init.sh github:owner/repo --run personal-task" "$tmp/bash.log" || fail 'local init lost the profile or task arguments'
 [ ! -s "$tmp/curl.log" ] || fail 'local delegation downloaded content'
 set +e
 (
@@ -144,9 +134,10 @@ EOF
   HOME=$tmp/home TMPDIR=$tmp/stage PATH=$fakebin:/usr/bin:/bin \
     FAKE_CURL_LOG=$tmp/curl.log FAKE_BASH_LOG=$tmp/bash.log FAKE_PAYLOAD=$payload \
     PAYLOAD_RESULT=$tmp/result COLLISION_LOCAL_MARKER=$tmp/collision-local \
-    sh <"$root/init.sh"
+    sh -s -- octocat --list <"$root/init.sh"
 )
 [ ! -e "$tmp/collision-local" ] || fail 'stdin execution delegated to caller-owned checkout code'
 grep -qx "$default_base/main/environment/codyssey-init/init.sh" "$tmp/curl.log" || fail 'stdin execution did not fetch the remote bootstrap'
+grep -Eq '/codyssey-init\.[^ ]+ octocat --list$' "$tmp/bash.log" || fail 'remote init lost the profile or task arguments'
 
 printf '%s\n' 'Root init checks passed.'

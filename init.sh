@@ -1,12 +1,14 @@
 #!/bin/sh
 set -eu
 
-[ "$#" -le 1 ] || { printf 'Usage: sh init.sh\n' >&2; exit 2; }
-case ${1:-} in
-  '') [ "$#" -eq 0 ] || exit 2 ;;
-  --help|-h) printf '%s\n' 'Usage: sh init.sh' 'Start the Codyssey environment from this checkout or the latest public main branch.'; exit 0 ;;
-  *) printf 'Usage: sh init.sh\n' >&2; exit 2 ;;
-esac
+if [ "$#" -eq 1 ]; then
+  case $1 in
+    --help|-h)
+      printf '%s\n' 'Usage: sh init.sh [GITHUB-ID | github:OWNER/REPO[@REF]] [--profile PATH] [--list | --run ID ...] [--trust-profile]' \
+        'Open the Codyssey classroom task checklist, or select tasks explicitly with --run.'
+      exit 0 ;;
+  esac
+fi
 
 case $0 in
   init.sh|*/init.sh)
@@ -15,7 +17,7 @@ case $0 in
       source_dir=$(CDPATH= cd -- "$source_dir" && pwd -P)
       local_init=$source_dir/environment/codyssey-init/init.sh
       if [ -f "$local_init" ]; then
-        exec bash "$local_init"
+        exec bash "$local_init" "$@"
       fi
     fi
     ;;
@@ -30,7 +32,7 @@ trap cleanup 0
 trap 'exit 1' HUP INT TERM
 curl -fsSL "https://raw.githubusercontent.com/mjy9088/codyssey-public/main/environment/codyssey-init/init.sh" -o "$installer"
 set +e
-bash "$installer"
+CODYSSEY_REMOTE_BOOTSTRAP=1 bash "$installer" "$@"
 status=$?
 set -e
 cleanup

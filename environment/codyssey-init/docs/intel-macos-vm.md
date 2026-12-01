@@ -204,10 +204,10 @@ guest. It installs Python from the pinned macOS installer if the harness
 needs it. It prepares Google Chrome, OrbStack, Gureum, and iTerm2 in the guest
 before shutting down the base and disconnecting the setup disc. Existing valid
 bundles are reused. OrbStack is installed without onboarding or starting its
-virtualization engine, and Gureum is activated during verification. Step 06 runs
-`init.sh`, which installs Node.js through mise when needed. In
-manual mode, enter the guest administrator password when prompted. Close the
-installer or setup console with Command-W once the base has shut down.
+virtualization engine, and Gureum is activated during verification. Before step 06,
+provide the guest with Node.js 22+ and npm on PATH and read access to the pinned
+setup-c source. In manual mode, enter the guest administrator password when prompted.
+Close the installer or setup console with Command-W once the base has shut down.
 
 If the host wait is interrupted or an automatic package install fails, leave the
 guest running. If needed, install the missing tool using the
@@ -240,8 +240,8 @@ bundles and OrbStack's bundled CLI versions, then runs workstation setup
 without starting an engine. In the clone's Terminal, the host sends actual
 key events over a temporary loopback Fusion console. The guest must compose
 `한`, switch to Latin with Control-Space and enter `abc`, then switch back
-with Control-Space and compose `한` again. It also checks the active input
-source, macOS preferences, and Dock launcher.
+with Control-Space and compose `한` again. The setup-c workstation tasks also
+report any failed preferences; there is no separate Dock launcher check.
 
 Keep any Fusion window opened by the script available while verification runs.
 The lab path uses auto-login and handles the known Gureum approval. A custom

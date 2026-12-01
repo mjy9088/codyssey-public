@@ -16,12 +16,8 @@ from vncdotool import api
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
     "enable-korean.swift",
-    "lib/bootstrap-tools.sh",
-    "lib/preparation.sh",
-    "macos-setup.sh",
-    "scripts/install-gureum.sh",
-    "sdk/cli.mts",
-    "sdk/setup.mts",
+    "init.sh",
+    "setup.mjs",
     "scripts/verify-macos-vm.sh",
     "scripts/vm-guest-path.sh",
 )
@@ -29,14 +25,8 @@ LAUNCHER = b"""#!/bin/bash
 cd "$(dirname -- "$0")" || exit 1
 umask 077
 export PATH="/opt/homebrew/bin:$HOME/.local/bin:$HOME/.local/share/mise/shims:$PATH"
-if ! command -v node >/dev/null; then
-    if command -v mise >/dev/null && mise install node@24.11.1; then
-        export CODYSSEY_VERIFY_NODE="$(mise where node@24.11.1)/bin/node"
-    else
-        printf 'Guest needs Node.js 22.18+ or mise.\\n' >&2
-        printf '1\\n' > status
-        exit 1
-    fi
+if ! command -v node >/dev/null && command -v mise >/dev/null && mise install node@24.11.1; then
+    export PATH="$(mise where node@24.11.1)/bin:$PATH"
 fi
 /usr/bin/script -qF transcript /bin/bash scripts/verify-macos-vm.sh --disposable --input-desktop
 printf '%s\n' "$?" > status

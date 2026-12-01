@@ -13,7 +13,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-@unittest.skipIf(sys.platform == "darwin", "guest fixtures run only in the Linux check container")
+@unittest.skipIf(sys.platform == "darwin", "guest fixtures run on Linux")
 class GuestScriptTests(unittest.TestCase):
     def make_tools(self, work: Path) -> Path:
         fakebin = work / "bin"
@@ -28,19 +28,13 @@ class GuestScriptTests(unittest.TestCase):
             "swift": "#!/bin/sh\nexit 0\n",
 
             "sh": "#!/bin/sh\nexit 0\n",
-            "bash": '#!/bin/sh\nif [ "${1:-}" = init.sh ]; then grep -q "^# codyssey-init: mise$" "$HOME/.zshrc" 2>/dev/null || echo "# codyssey-init: mise" >> "$HOME/.zshrc"; fi\nexit 0\n',
+            "bash": '#!/bin/sh\nprintf "%s\\n" "$*" >> "$VM_CALLS"\nexit "${VM_LIVE_STATUS:-0}"\n',
             "python3": f'''#!/bin/sh
-if [ "${{1:-}}" = -c ] && [ "$#" -ge 3 ]; then
+if [ "${{1:-}}" = -c ]; then
     exec "{sys.executable}" "$@"
 fi
-case "$*" in
-    *verify-tailnet-runtime.py*) exit "${{VM_LAB_STATUS:-0}}";;
-    *verify-macos-setup.py*) exit "${{VM_LIVE_STATUS:-0}}";;
-esac
-cat >/dev/null || true
 exit 0
 ''',
-            "curl": '#!/bin/sh\ncase "$*" in *18081/health*) ready=${VM_UI_READY_AT:-1};; *) exit 7;; esac\ncount_file="$VM_CURL_COUNT"; count=0; [ ! -f "$count_file" ] || count=$(cat "$count_file"); count=$((count + 1)); echo "$count" > "$count_file"; [ "$count" -ge "$ready" ]\n',
             "colima": '''#!/bin/sh
 printf '%s\\n' "$*" >> "$VM_CALLS"
 case $1 in
@@ -67,7 +61,6 @@ case $1 in
 esac
 exit 0
 ''',
-            "rm": '#!/bin/sh\nprintf "rm %s\\n" "$*" >> "$VM_CALLS"\nif [ "${VM_GUEST_SCENARIO:-}" = removal-failure ]; then case "${1:-}:${2:-}" in -rf:"$HOME"/codyssey-vm-test.*) exit 41;; esac; fi\nexec /bin/rm "$@"\n',
             "docker": "#!" + sys.executable + "\n" + r'''
 import json, os, sys
 args = sys.argv[1:]
@@ -80,18 +73,17 @@ if args[:2] == ["context", "show"]:
     print(os.environ.get("DOCKER_CONTEXT", "local-test")); sys.exit(0)
 if args[:2] == ["context", "inspect"]:
     print(os.environ.get("VM_DOCKER_ENDPOINT", "unix:///tmp/docker.sock")); sys.exit(0)
-if args[:2] == ["volume", "inspect"]:
-    sys.exit(0 if scenario == "existing-volume" else 1)
-if args[:2] == ["container", "inspect"]:
-    sys.exit(1)
-if args[:2] == ["compose", "exec"]:
-    print('{"BackendState":"NeedsLogin"}'); sys.exit(0)
+if args[:2] == ["volume", "ls"] and scenario == "existing-volume":
+    print('setup-c-tailnet-default_state'); sys.exit(0)
 if args[:2] == ["compose", "version"] and scenario == "compose-version-failure":
     sys.exit(37)
-if args[:2] == ["compose", "down"] and scenario == "compose-cleanup-failure":
-    sys.exit(31)
-if args[:2] == ["compose", "down"]:
-    print("COMPOSE_CLEANUP_COMPLETE")
+if args[:5] == ["compose", "-p", "setup-c-tailnet-default", "-f", "-"]:
+    config = json.load(sys.stdin)
+    assert "tailscale" in config["services"] and "state" in config["volumes"]
+    if args[5] == "exec":
+        print('{"BackendState":"NeedsLogin"}'); sys.exit(0)
+    if args[5] == "down" and scenario == "compose-cleanup-failure":
+        sys.exit(31)
 if args[:2] == ["--context", "colima-codyssey-verify"] and args[2:] == ["info"] and scenario in ("docker-readiness-failure", "docker-and-stop-failure"):
     sys.exit(17)
 sys.exit(0)
@@ -109,8 +101,7 @@ sys.exit(0)
             home = work / "home"
             (home / "Applications/Google Chrome.app").mkdir(parents=True)
             calls = work / "calls.log"
-            env = dict(os.environ, HOME=str(home), VM_CALLS=str(calls),
-                       VM_CURL_COUNT=str(work / "curl-count"), VM_GUEST_SCENARIO=scenario)
+            env = dict(os.environ, HOME=str(home), VM_CALLS=str(calls), VM_GUEST_SCENARIO=scenario)
             env.pop("DOCKER_HOST", None)
             env.pop("LIMA_USERNET_RESOLVE_IP_ADDRESS_TIMEOUT", None)
             env.update(overrides)
@@ -217,31 +208,25 @@ sys.exit(0)
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(calls, [])
 
-    def test_verifier_never_uses_legacy_state_volume(self) -> None:
+    def test_verifier_preserves_existing_setup_c_state(self) -> None:
         result, calls = self.run_script("verify-macos-vm.sh", "existing-volume")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertFalse(any(call.startswith("docker volume ") for call in calls))
-        self.assertIn("docker compose down --volumes", calls)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("use a clean disposable guest", result.stderr)
+        self.assertFalse(any("--run tailnet-up-default" in call or "down --volumes" in call for call in calls))
 
-    def test_verifier_cleans_work_after_compose_version_failure_without_down(self) -> None:
+    def test_verifier_requires_compose_before_startup(self) -> None:
         result, calls = self.run_script("verify-macos-vm.sh", "compose-version-failure")
         self.assertEqual(result.returncode, 37, result.stderr)
-        self.assertNotIn("PASS:", result.stdout)
-        self.assertFalse(any("compose down" in call for call in calls))
-        self.assertEqual(sum(call.startswith("rm -rf ") and "codyssey-vm-test." in call for call in calls), 1)
+        self.assertFalse(any("--run tailnet-up-default" in call or "down --volumes" in call for call in calls))
 
-    def test_verifier_delays_pass_until_cleanup_and_ui_readiness(self) -> None:
-        result, calls = self.run_script("verify-macos-vm.sh", VM_UI_READY_AT="4")
+    def test_verifier_exercises_sdk_tailnet_and_cleans_up(self) -> None:
+        result, calls = self.run_script("verify-macos-vm.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("PASS:", result.stdout)
-        self.assertEqual(sum("compose down --volumes" in call for call in calls), 1)
-        self.assertNotIn("COMPOSE_CLEANUP_COMPLETE", result.stdout)
-
-    def test_verifier_local_lab_failure_prevents_success_and_cleans(self) -> None:
-        result, calls = self.run_script("verify-macos-vm.sh", VM_LAB_STATUS="27")
-        self.assertEqual(result.returncode, 27, result.stderr)
-        self.assertNotIn("PASS:", result.stdout)
-        self.assertEqual(sum("compose down --volumes" in call for call in calls), 1)
+        start = next(i for i, call in enumerate(calls) if "--run tailnet-up-default" in call)
+        status = next(i for i, call in enumerate(calls) if "tailscale status --json" in call)
+        cleanup = next(i for i, call in enumerate(calls) if "down --volumes" in call)
+        self.assertLess(start, status)
+        self.assertLess(status, cleanup)
 
     def test_verifier_freezes_context_and_clears_compose_overrides(self) -> None:
         result, calls = self.run_script("verify-macos-vm.sh", DOCKER_CONTEXT="local-test",
@@ -252,61 +237,24 @@ sys.exit(0)
         self.assertTrue(all(item["DOCKER_CONTEXT"] == "local-test" for item in environments))
         self.assertTrue(all(item["DOCKER_HOST"] is None for item in environments))
         self.assertTrue(all(item["COMPOSE_FILE"] is None and item["COMPOSE_ENV_FILES"] is None for item in environments))
-        projects = [item["COMPOSE_PROJECT_NAME"] for item in environments if item["COMPOSE_PROJECT_NAME"] is not None]
-        self.assertTrue(projects)
-        self.assertTrue(all(item.startswith("codyssey-vm-verify-") for item in projects))
+        self.assertTrue(all(item["COMPOSE_PROJECT_NAME"] is None for item in environments))
 
     def test_verifier_cleanup_failure_suppresses_pass_and_preserves_error(self) -> None:
         result, calls = self.run_script("verify-macos-vm.sh", "compose-cleanup-failure", VM_LIVE_STATUS="19")
         self.assertEqual(result.returncode, 19, result.stderr)
         self.assertNotIn("PASS:", result.stdout)
-        self.assertEqual(sum("compose down --volumes" in call for call in calls), 1)
+        self.assertEqual(sum("down --volumes" in call for call in calls), 1)
 
     def test_verifier_cleanup_failure_after_success_returns_nonzero(self) -> None:
         result, _ = self.run_script("verify-macos-vm.sh", "compose-cleanup-failure")
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("PASS:", result.stdout)
 
-    def test_verifier_work_removal_failure_is_reported_and_preserves_status(self) -> None:
-        for live_status, expected in (("0", 1), ("19", 19)):
-            with self.subTest(live_status=live_status):
-                result, calls = self.run_script("verify-macos-vm.sh", "removal-failure", VM_LIVE_STATUS=live_status)
-                self.assertEqual(result.returncode, expected, result.stderr)
-                self.assertNotIn("PASS:", result.stdout)
-                self.assertIn("private working directory retained at", result.stderr)
-                self.assertEqual(sum(call.startswith("rm -rf ") for call in calls), 1)
-
     def test_native_python_linux_rejection_is_explanatory(self) -> None:
         result = subprocess.run(["sh", str(ROOT / "scripts/check.sh"), "--native-python"],
                                 text=True, capture_output=True, timeout=5)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("macOS", result.stderr)
-
-    def test_native_mode_schedules_python_and_gureum_suites(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="native-runner-") as directory:
-            work = Path(directory)
-            fakebin = work / "bin"
-            fakebin.mkdir()
-            calls = work / "calls.log"
-            scripts = {
-                "uname": "#!/bin/sh\necho Darwin\n",
-                "bash": '#!/bin/sh\nprintf "bash %s\\n" "$*" >> "$RUNNER_CALLS"\n',
-                "python3": '#!/bin/sh\nprintf "python3 %s\\n" "$*" >> "$RUNNER_CALLS"\n',
-                "docker": '#!/bin/sh\nprintf "docker %s\\n" "$*" >> "$RUNNER_CALLS"\n[ "${1:-}" != build ] || cat >/dev/null\n',
-            }
-            for name, script in scripts.items():
-                target = fakebin / name
-                target.write_text(script)
-                target.chmod(0o755)
-            env = dict(os.environ, PATH=str(fakebin) + os.pathsep + os.environ["PATH"], RUNNER_CALLS=str(calls))
-            result = subprocess.run(["sh", str(ROOT / "scripts/check.sh"), "--native-python"],
-                                    env=env, text=True, capture_output=True, timeout=10)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            scheduled = calls.read_text()
-            self.assertIn("tests/macos-setup-test.py", scheduled)
-            self.assertIn("tests/vm-orchestration-test.py", scheduled)
-            self.assertIn("tests/gureum-activation-test.sh", scheduled)
-            self.assertNotIn("tests/vm-guest-test.py", scheduled)
 
 
 if __name__ == "__main__":
