@@ -1,6 +1,6 @@
 run_targets := 'demo diagram'
 server_targets := 'demo'
-minimum_environment := 'local'
+minimum_environment := 'docker'
 verifier := 'standard'
 
 # Preview the network candidate's static health page at http://127.0.0.1:8000.

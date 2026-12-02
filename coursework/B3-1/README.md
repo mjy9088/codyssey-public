@@ -1,4 +1,4 @@
-# Azure Network Candidate
+# Cloud Network Candidate
 
 This standalone subtree describes a small Azure web VM and verifies its Terraform configuration
 without cloud credentials. The conceptual topology is in [architecture.png](docs/architecture.png),
@@ -6,10 +6,37 @@ generated from its SVG source by `sh scripts/render-diagram.sh`; it is a design 
 execution capture. Nothing here is evidence that Azure resources were created, that an NSG or RBAC
 assignment was enforced, or that a public endpoint was reached.
 
-## Reproducible local checks
+## AWS Emulator lab (default)
 
-`just test` uses the local Terraform tools. Use `just test docker` or
-`just test vm` for the packaged checks below (Docker Engine and Compose).
+Run from this directory with Docker Engine and the coursework Just tooling:
+
+```sh
+just test                       # also: just test docker aws
+just shell                      # also: just shell docker aws
+```
+
+Without Just, use `sh scripts/aws-emulator.sh test` or `sh scripts/aws-emulator.sh shell`.
+The official AWS Emulator runs with telemetry off in a disposable, network-disabled Docker
+container. The CLI connects to the container's loopback over TLS using fresh emulator-only
+credentials. No host AWS files or environment are passed in, and the container publishes no ports.
+Image construction downloads and checks the pinned emulator RPM; the runtime has no external egress.
+
+The lab deploys one VPC, public subnet, Internet gateway and default route association, a security
+group with public TCP/80 and TCP/22 from the synthetic `192.0.2.42/32`, and a seeded EC2 instance.
+The test reads those relationships, ingress rules, public-address metadata, and user-data bytes back
+through the AWS API; it requires duplicate SSH ingress to fail. It terminates the instance and checks
+the API for any retained lab network, security group, interface or volume before the emulator exits.
+The shell prepares the same deployment. Run `network-lab verify` or `aws ec2 describe-instances`
+inside it and `exit` to tear the deployment down.
+
+The AWS profile requires Docker. It checks the emulated control plane, not real AWS: it does not
+boot the instance or prove SSH, HTTP reachability, security-group enforcement, or IAM behavior.
+For local HTTP and the existing Azure Terraform/RBAC checks, use the `azure` profile.
+
+## Azure Terraform and HTTP checks
+
+`just test auto azure` uses the local Terraform tools. Use `just test docker azure` or
+`just test vm azure` for the packaged checks below (Docker Engine and Compose).
 
 ```sh
 sh scripts/verify.sh --help

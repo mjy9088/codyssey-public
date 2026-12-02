@@ -1,0 +1,6 @@
+#cloud-config
+write_files:
+  - path: /var/www/html/health
+    permissions: '0644'
+    content: |
+      OK

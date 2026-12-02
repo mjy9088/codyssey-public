@@ -90,4 +90,19 @@ jobs:
           MISE_AUTO_INSTALL: 'false'
         run: mise run course B2-1 test vm
       - name: Exercise B3-1 Azure contracts and HTTP
-        run: sh coursework/B3-1/scripts/verify.sh docker
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+          MISE_AUTO_INSTALL: 'false'
+        run: mise run course B3-1 test docker azure
+      - name: Exercise B3-1 AWS Emulator deploy, inspect, and teardown
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+          MISE_AUTO_INSTALL: 'false'
+        run: |
+          mise run course B3-1 test
+          status=0
+          output=$(printf '%s\n' 'network-lab verify && exit 23' 'exit 1' | mise run course B3-1 shell docker aws) || status=$?
+          printf '%s\n' "$output"
+          test "$status" -eq 23
+          grep -q '^PASS: VPC, subnet' <<< "$output"
+          grep -qx 'PASS: removed lab resources via AWS APIs' <<< "$output"

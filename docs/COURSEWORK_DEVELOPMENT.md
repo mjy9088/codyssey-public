@@ -99,7 +99,7 @@ shell. Courses without a packaged VM verifier run their local suite in the guest
 | B1-2 | Foreground Compose planner plus emulators | `start demo` detaches the same preview (port 8088) |
 | B2-1 | Ledger CRUD, search, budgets and CSV | `run cli` (default), accepts ledger arguments |
 | B2-2 | Synthetic Git conflicts, amend, reset, revert and stash | |
-| B3-1 | Static health page on port 8000 | `test docker` checks the Azure Terraform contracts and HTTP behavior |
+| B3-1 | Static health page on port 8000 | `test` and `shell` default to AWS Emulator in Docker; `azure` selects the Terraform/HTTP workflow |
 | B3-2 | Commit and PR drafts from a synthetic repository | |
 | B4-1 | Monitoring, warnings and rotation on Linux | `test vm` exercises synthetic Linux controls |
 | B4-2 | Bounded memory, CPU and thread scenarios on Linux | `test vm` exercises synthetic Linux controls |
@@ -131,9 +131,10 @@ See [Submission workflow](SUBMISSION_WORKFLOW.md) for preparation and transfer.
 
 Use the `Repository checks` workflow on the exact candidate commit and tree.
 Its coursework steps exercise the named and course-local commands, local-only
-submission, context isolation, B2-1 offline QEMU, and B3-1 Azure verification.
+submission, context isolation, B2-1 offline QEMU, and B3-1 Azure and AWS profiles.
 Keep command, environment and version details, exit status, and logs as review
-evidence outside the tracked tree. Record the B2-1 guest boot/completion markers.
+evidence outside the tracked tree. Record the B2-1 guest boot/completion markers
+and the B3-1 AWS API cleanup marker after both success and nonzero shell exit.
 
 If Native Git has no registered workflow or evidence policy, local runs remain
 diagnostics, not required CI evidence. An authorized operator must register the
