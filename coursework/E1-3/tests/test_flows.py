@@ -104,6 +104,40 @@ class InteractiveFlowTest(unittest.TestCase):
         self.assertIn("입력 오류", rendered)
         self.assertIn("총 테스트: 1개", rendered)
 
+    def test_unrepresentable_json_number_does_not_abort_other_cases(self) -> None:
+        data = synthetic_data()
+        unrepresentable = [[0] * 5 for _ in range(5)]
+        unrepresentable[0][0] = 10**400
+        data["patterns"] = {
+            "size_5_unrepresentable": {"input": unrepresentable, "expected": "X"},
+            **data["patterns"],
+        }
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(output):
+            path = Path(directory) / "data.json"
+            path.write_text(json.dumps(data), encoding="utf-8")
+            application.run_json_mode(path)
+
+        rendered = output.getvalue()
+        self.assertIn("size_5_unrepresentable: FAIL", rendered)
+        self.assertIn("size_5_case: Cross=9.0, X=1.0, 판정=Cross, expected=Cross | PASS", rendered)
+        self.assertIn("총 테스트: 2개\n통과: 1개\n실패: 1개", rendered)
+
+    def test_manual_result_at_exact_tie_tolerance(self) -> None:
+        nonzero = ["1e-9 0 0", "0 0 0", "0 0 0"]
+        zero = ["0 0 0"] * 3
+        pattern = ["1 0 0", "0 0 0", "0 0 0"]
+        output = io.StringIO()
+        with (
+            patch("builtins.input", side_effect=[*nonzero, *zero, *pattern]),
+            contextlib.redirect_stdout(output),
+        ):
+            application.run_manual_mode()
+
+        rendered = output.getvalue()
+        self.assertIn("A 점수: 1e-09\nB 점수: 0.0", rendered)
+        self.assertIn("판정: A\n", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

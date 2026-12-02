@@ -30,7 +30,12 @@ def validate_matrix(value: Any, expected_size: int, name: str) -> Matrix:
             )
         if any(isinstance(item, bool) or not isinstance(item, (int, float)) for item in row):
             raise DataError(f"{name}: {row_number}행에 숫자가 아닌 값이 있습니다.")
-        matrix.append([float(item) for item in row])
+        try:
+            matrix.append([float(item) for item in row])
+        except OverflowError as error:
+            raise DataError(
+                f"{name}: {row_number}행에 표현 범위를 벗어난 숫자가 있습니다."
+            ) from error
     return matrix
 
 

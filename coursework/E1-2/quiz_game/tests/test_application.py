@@ -44,6 +44,53 @@ class ApplicationFlowTest(unittest.TestCase):
                     self.assertIn("입력이 중단되어 종료합니다.", output.getvalue())
                     self.assertIn("저장하지 못한 변경을 다시 저장합니다.", output.getvalue())
 
+    def test_retry_after_filesystem_failure_preserves_new_quiz_and_existing_backup(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+            state_path.write_bytes(b"{malformed JSON")
+            prior_backup = root / "state.json.broken"
+            prior_backup.write_bytes(b"previous backup")
+            blocked_write = root / "state.json.tmp"
+            blocked_write.mkdir()
+            output = io.StringIO()
+
+            def console_input():
+                yield from ("2", "Recovered question", "A", "B", "C", "D", "2")
+                self.assertFalse(state_path.exists())
+                self.assertIn("현재 실행 중에만 유지됩니다.", output.getvalue())
+                self.assertNotIn("퀴즈가 저장되었습니다.", output.getvalue())
+                blocked_write.rmdir()
+                yield EOFError()
+
+            with (
+                patch.object(application.Path, "cwd", return_value=root),
+                patch("builtins.input", side_effect=console_input()),
+                patch("sys.stdout", output),
+            ):
+                application.main()
+
+            state = load_state(state_path)
+            self.assertIsNotNone(state)
+            assert state is not None
+            self.assertEqual(state.quizzes[-1], Quiz("Recovered question", ("A", "B", "C", "D"), 2))
+            self.assertEqual(prior_backup.read_bytes(), b"previous backup")
+            self.assertEqual((root / "state.json.broken.1").read_bytes(), b"{malformed JSON")
+
+    def test_invalid_utf8_at_startup_is_left_in_place(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+            invalid_utf8 = b"\xff"
+            state_path.write_bytes(invalid_utf8)
+
+            with patch.object(application.Path, "cwd", return_value=root):
+                with self.assertRaises(UnicodeDecodeError):
+                    application.main()
+
+            self.assertEqual(state_path.read_bytes(), invalid_utf8)
+            self.assertFalse((root / "state.json.broken").exists())
+
     def test_bundled_initial_state_contains_at_least_five_valid_quizzes(self) -> None:
         path = Path(application.__file__).with_name("data") / "initial_state.json"
 

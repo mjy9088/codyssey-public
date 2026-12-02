@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 test("keeps browser-normalized login redirects on the application origin", async ({
   page,
@@ -89,4 +89,79 @@ test("redirects protected visitors and starts a member session", async ({
   await expect(page).toHaveURL(/\/login$/);
   await page.goto("/books");
   await expect(page).toHaveURL(/\/login\?next=\/books$/);
+});
+
+async function signIn(page: Page) {
+  await page.goto("/login?next=/books");
+  await page.getByLabel("Username").fill("reader");
+  await page.getByLabel("Password").fill("correct-horse-battery-staple");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/books$/);
+}
+
+test("rejects a login with an altered form token and accepts a fresh form", async ({
+  page,
+}) => {
+  await page.goto("/login");
+  await page.getByLabel("Username").fill("reader");
+  await page.getByLabel("Password").fill("correct-horse-battery-staple");
+  await page
+    .locator('input[name="csrf_token"]')
+    .evaluate((input: HTMLInputElement) => {
+      input.value = "invalid-test-token";
+    });
+  const posted = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/login",
+  );
+  await page.getByRole("button", { name: "Sign in" }).click();
+  expect((await posted).status()).toBe(403);
+  await page.goto("/books");
+  await expect(page).toHaveURL(/\/login\?next=\/books$/);
+  await signIn(page);
+});
+
+test("binds logout to the active session and invalidates its old cookie", async ({
+  browser,
+  page,
+}) => {
+  await signIn(page);
+  const other = await browser.newContext({
+    baseURL: new URL(page.url()).origin,
+  });
+  try {
+    const otherPage = await other.newPage();
+    await signIn(otherPage);
+    const logoutToken = otherPage.locator(
+      'form[action="/logout"] input[name="csrf_token"]',
+    );
+    const rejected = await page.request.post("/logout", {
+      form: { csrf_token: await logoutToken.inputValue() },
+      maxRedirects: 0,
+    });
+    expect(rejected.status()).toBe(403);
+    await page.reload();
+    await expect(page).toHaveURL(/\/books$/);
+
+    const oldCookie = (await page.context().cookies()).find(
+      ({ name }) => name === "folio_session",
+    );
+    if (!oldCookie) throw new Error("Login did not issue a session cookie");
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    expect(
+      (await page.context().cookies()).some(
+        ({ name }) => name === oldCookie.name,
+      ),
+    ).toBe(false);
+
+    await page.context().addCookies([oldCookie]);
+    await page.goto("/books");
+    await expect(page).toHaveURL(/\/login\?next=\/books$/);
+    await otherPage.reload();
+    await expect(otherPage).toHaveURL(/\/books$/);
+  } finally {
+    await other.close();
+  }
 });
