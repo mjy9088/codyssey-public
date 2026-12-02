@@ -34,4 +34,4 @@ docker run --rm \
     --user 65532:65532 \
     "$image"
 
-printf '%s\n' 'PASS: all 35 quiz game tests passed in the isolated Docker verifier.'
+printf '%s\n' 'PASS: quiz game tests passed in the isolated Docker verifier.'

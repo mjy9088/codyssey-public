@@ -3,7 +3,7 @@
 | 스크립트 | 목적 | 요구 환경 |
 |---|---|---|
 | `setup_venv.sh` | `.venv` 생성 및 로컬 `src` 패키지 연결 | Python 3.10+, POSIX 셸 |
-| `verify.sh` | Run all 35 quiz game tests in an isolated, disposable container | Docker, POSIX shell |
+| `verify.sh` | Run the quiz game test suite in an isolated, disposable container | Docker, POSIX shell |
 | `capture_terminal_evidence.py` | 프롬프트와 입력을 포함한 퀴즈 PTY·텍스트 기록과 해시 생성 | 준비된 `.venv` |
 | `render_terminal_svgs.py` | 고정 텍스트 증거를 내용 높이에 맞는 제출 SVG로 변환 | Python 3.10+ |
 | `rasterize_submission_svgs.py` | 고정 resvg·Noto CJK 이미지로 SVG를 PNG로 변환 | Docker |
