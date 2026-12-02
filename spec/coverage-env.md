@@ -2,6 +2,8 @@
 
 Status: unreviewed. Scope: root tooling, shared coursework tooling, repository CI and publication, and the full `environment/codyssey-init/` tree. `E/` in a path means `environment/codyssey-init/`. Rows name tracked files individually, grouping only tightly related inputs or evidence. The IDs include unchanged draft claims; expanded claims are in [environment automation](environment-automation.md). See the [review inventory](review-inventory-env.md) for source and test evidence and open decisions.
 
+Source baseline: `2099fdfbcba81ef53a2e04f8098efa62f0dd3c70`. The counts and paths below describe that tree, not the current checkout. Commit `49e13e2229a5fe120eed0db5c74f9ed175d542ca` delegated classroom setup to the pinned setup-c SDK and removed the former in-tree setup SDK and GOST tunnel dashboard. See the [current setup guide](../environment/codyssey-init/README.md) for the supported entry point.
+
 | Tracked paths | Surface or responsibility | Disposition |
 | --- | --- | --- |
 | `init.sh` | File and stdin bootstrap modes, download and status | `repo-bootstrap-entry`, `env-root-init-args`, `env-root-stream-mode` |
@@ -101,11 +103,11 @@ The second pass compared the release and guest manifests, public command dispatc
 
 The later edge pass followed the same tracked paths down to public options, response statuses, file formats and background state. It added the tool selection matrix, dependency hooks, synthetic Docker probe command, precise request and response boundaries, release publication, DNS and Gureum limits, Tart diagnostic modes, native test scheduling and Intel Recovery discovery. It also promoted the Docker context probe from evidence-only to a directly specified verifier. Unproven live and cross-process behavior remains in the owner question table.
 
-From the repository root, this inventory check must print nothing. Derive scope from the entire Git index by removing only `coursework/` and `spec/`, not by enumerating known root directories or filtering on filename suffix. This catches an unclassified new top-level source path as well as omitted, duplicated or surplus table entries.
+From the repository root, this inventory check must print nothing. It derives scope from the full baseline tree, excluding only `coursework/` and `spec/`. It detects omitted, duplicated, and surplus entries in the primary table for that revision.
 
 ```bash
 comm -3 \
-  <(git ls-files -- . ':(exclude)coursework/**' ':(exclude)spec/**' | LC_ALL=C sort) \
+  <(git ls-tree -r --name-only 2099fdfbcba81ef53a2e04f8098efa62f0dd3c70 | grep -vE '^(coursework|spec)/' | LC_ALL=C sort) \
   <(awk -F '|' '/^Project-local files under/ {exit} /^\| `/ {print $2}' spec/coverage-env.md | \
       grep -oE '`[^`]+`' | tr -d '`' | sed 's#^E/#environment/codyssey-init/#' | LC_ALL=C sort)
 ```

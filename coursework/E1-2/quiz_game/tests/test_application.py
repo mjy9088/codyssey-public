@@ -73,7 +73,7 @@ class ApplicationFlowTest(unittest.TestCase):
             state = load_state(state_path)
             self.assertIsNotNone(state)
             assert state is not None
-            self.assertEqual(state.quizzes[-1].question, "Recovered question")
+            self.assertEqual(state.quizzes[-1], Quiz("Recovered question", ("A", "B", "C", "D"), 2))
             self.assertGreaterEqual(len(state.quizzes), 6)
             self.assertEqual(prior_backup.read_bytes(), b"previous backup")
             self.assertEqual((root / "state.json.broken.1").read_bytes(), b"{malformed JSON")

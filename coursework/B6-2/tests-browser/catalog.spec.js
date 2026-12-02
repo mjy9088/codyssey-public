@@ -147,10 +147,10 @@ test("mobile catalog search and empty states do not overflow", async ({ page }) 
   })
 })
 
-test("rejects invalid form tokens without altering the catalog and allows a fresh submission", async ({ page, request }) => {
+test("rejects invalid form tokens without altering the catalog and allows a fresh submission", async ({ page }) => {
   const book = { title: "Synthetic request test", author: "Fixture Author", year: "2024" }
-  const csrfToken = () => page.locator('input[name="csrf_token"]').getAttribute("value")
-  const submit = (path, fields, token) => request.post(path, {
+  const csrfToken = () => page.locator('input[name="csrf_token"]').inputValue()
+  const submit = (path, fields, token) => page.request.post(path, {
     form: { ...fields, csrf_token: token },
     maxRedirects: 0,
   })

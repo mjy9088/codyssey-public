@@ -2,6 +2,8 @@
 
 **Unreviewed throughout.** This advisory inventory records no AKB decision. It extends draft `97c1983b8902b469040b75dc319a405192081e3a` without modifying its shared files or claims. The new bodies are in [environment automation](environment-automation.md). [Coverage](coverage-env.md) defines the tracked path boundary. Each table is a review batch; IDs, not batch membership, define approval units.
 
+Evidence paths and counts refer to the [historical source baseline](coverage-env.md). Do not treat references to the former in-tree SDK, Tailnet runtime, or dashboard as claims about the current installer.
+
 Evidence is source inspection, not a verification result. `E/` means `environment/codyssey-init/`; within Setup, Workstation, Tailnet, Browser, Tunnel and VM rows, paths without a root qualifier are relative to `E/`. Names after `::` identify the function, recipe, job, scenario or top-level entry. Where a test exercises only part of a claim, the evidence names that part; live system behavior is not inferred from fixtures. `code-only` means there is no identified assertion for that review unit.
 
 Importance is the consequence of getting the individual assertion wrong, not test strength or implementation size. P0 covers unauthorized effects, private data, persistent-state corruption and guards that prevent these outcomes. P1 covers primary commands, user-visible correctness and loss of verifiable capability. P2 covers secondary operations, setup diagnostics and presentation. P3 covers convenience and informational defaults. A code-only P0 still needs review. Rankings here do not modify the shared inventory or record decisions.

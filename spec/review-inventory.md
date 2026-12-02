@@ -6,6 +6,8 @@ Status: unreviewed throughout. This provisional inventory does not record an AKB
 
 Baseline: `2099fdfbcba81ef53a2e04f8098efa62f0dd3c70`. The scope is the public tracked tree: repository tooling, workstation and Tailnet tooling, and all 16 coursework projects. One row is one reviewable feature and one managed block. Evidence names implementation files and existing test assertions or executable lab checks. Tests are cited as source evidence, not as a claim that the suites ran for this candidate. Mock, emulator, and synthetic results do not prove live behavior.
 
+The environment entries describe that source baseline, not the current installer. See [environment coverage](coverage-env.md) for the current setup boundary and the status of the former SDK and dashboard.
+
 In the evidence column, `code; checks` separates implementation from tests. Paths are relative to repository root for Repo, `environment/codyssey-init/` for Setup, Tailnet and VM, and `coursework/<area>/` for course IDs. Review the [bundles](#suggested-review-bundles) for block locations. Approve, revise, or reject each assertion on its own; rows with a question reference exclude the open part of the expectation from their blocks.
 
 ## P0: Security, data loss, and public contracts

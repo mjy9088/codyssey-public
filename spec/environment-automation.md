@@ -4,6 +4,8 @@
 
 Unreviewed expansion of the repository, setup, Tailnet and macOS VM draft. Existing claims remain in [repository](repository.md), [setup](setup.md), [tailnet](tailnet.md) and [VMs](macos-vms.md). See the [scoped inventory](review-inventory-env.md) for evidence and unresolved questions. A polling count is not a wall-clock guarantee unless the underlying operation is also bounded.
 
+The blocks below describe the [historical source baseline](coverage-env.md). They are not a promise that the former in-tree setup SDK, Tailnet runtime, or tunnel dashboard is still available.
+
 ## Repository commands and CI
 
 <!-- akb-spec:v1:env-root-init-args -->
