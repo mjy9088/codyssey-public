@@ -109,7 +109,7 @@ Each project exposes `demo` and `check` through `workflow.just`; extra public re
 
 ## Coverage reproduction
 
-Run from the repository root. Set `LABS_PATHS=1` to print all classified paths before the totals. The check reads the coverage matrix, not a hand-maintained second copy of its patterns.
+Run from the repository root. Set `LABS_PATHS=1` to print all classified paths before the totals. The check reads the coverage matrix and the pinned source baseline above, not a hand-maintained second copy of its patterns or the current Git index.
 
 Baseline result: **669 tracked paths**, of which **565** are source, configuration or test/evidence inputs after exclusions. **519** are linked to blocks, **46** are trivial support files, **104** are excluded and **0** are unmapped. A linked path can still contain behavior awaiting an owner decision.
 
@@ -153,7 +153,10 @@ for line in matrix.splitlines():
             ), f"Missing anchor in: {why}"
         rows.append((patterns, kind, why))
 
-tracked = subprocess.check_output(["git", "ls-files", "-z", "--", "coursework/"]).decode().split("\0")[:-1]
+baseline = "2099fdfbcba81ef53a2e04f8098efa62f0dd3c70"
+tracked = subprocess.check_output(
+    ["git", "ls-tree", "-r", "-z", "--name-only", baseline, "--", "coursework/"]
+).decode().split("\0")[:-1]
 totals = Counter()
 projects = Counter()
 for path in tracked:

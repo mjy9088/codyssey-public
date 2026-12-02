@@ -4,6 +4,8 @@ Status: unreviewed. Scope: root tooling, shared coursework tooling, repository C
 
 Source baseline: `2099fdfbcba81ef53a2e04f8098efa62f0dd3c70`. The counts and paths below describe that tree, not the current checkout. Commit `49e13e2229a5fe120eed0db5c74f9ed175d542ca` delegated classroom setup to the pinned setup-c SDK and removed the former in-tree setup SDK and GOST tunnel dashboard. See the [current setup guide](../environment/codyssey-init/README.md) for the supported entry point.
 
+The setup-c Tailnet workflow uses a userspace SOCKS proxy rather than the former GOST dashboard. These baseline entries do not cover that replacement, and neither the old `sdk/setup.mts` preparation worker nor the GOST browser suite is an active test surface on `main`. Tests of the pinned SDK itself belong in setup-c.
+
 | Tracked paths | Surface or responsibility | Disposition |
 | --- | --- | --- |
 | `init.sh` | File and stdin bootstrap modes, download and status | `repo-bootstrap-entry`, `env-root-init-args`, `env-root-stream-mode` |
