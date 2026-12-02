@@ -222,16 +222,16 @@ function rejectNestedSkills(node) {
 /** @param {string} skillsRoot @param {ReadonlyMap<string, PassiveNode>} selected @param {PassiveNode} license */
 async function replaceSkills(skillsRoot, selected, license) {
   const transactionRoot = await fs.mkdtemp(path.join(skillsRoot, ".pstack-install-"));
-  await fs.chmod(transactionRoot, 0o700);
   const stagedRoot = path.join(transactionRoot, "staged");
   const backupRoot = path.join(transactionRoot, "backup");
-  await fs.mkdir(stagedRoot, { mode: 0o700 });
-  await fs.mkdir(backupRoot, { mode: 0o700 });
 
   /** @type {{target: string, backup: string, backedUp: boolean, installed: boolean}[]} */
   const changes = [];
   let retainRecovery = false;
   try {
+    await fs.chmod(transactionRoot, 0o700);
+    await fs.mkdir(stagedRoot, { mode: 0o700 });
+    await fs.mkdir(backupRoot, { mode: 0o700 });
     for (const [name, tree] of selected) await writePassiveTree(tree, path.join(stagedRoot, name));
     await writePassiveTree(license, path.join(stagedRoot, "pstack.LICENSE"));
     await fs.chmod(path.join(stagedRoot, "pstack.LICENSE"), 0o644);

@@ -28,11 +28,15 @@ def markdown_without_fences(text: str) -> str:
     for line in text.splitlines():
         marker = FENCE_PATTERN.match(line)
         if fence is None:
-            if marker is not None:
-                fence = marker.group(1)[0]
+            if marker is not None and (marker[1][0] != "`" or "`" not in line[marker.end():]):
+                fence = marker[1]
             else:
                 lines.append(line)
-        elif marker is not None and marker.group(1)[0] == fence:
+        elif (
+            marker is not None
+            and marker[1].startswith(fence)
+            and not line[marker.end():].strip(" \t")
+        ):
             fence = None
     return "\n".join(lines)
 
@@ -145,7 +149,7 @@ case ${1-} in
     ;;
   '')
     [ "$#" -eq 0 ] || { printf 'Usage: sh scripts/check-repository.sh\n' >&2; exit 2; }
-    root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+    root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
     cd "$root"
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' 0
@@ -174,7 +178,9 @@ case ${1-} in
         printf '%s\0' "$path" >>"$tmp/tracked-files"
       fi
     done
-    tar --null -cf "$tmp/repository.tar" -T "$tmp/tracked-files"
+    # An indexed file can be replaced by a directory in the worktree. Do not
+    # archive untracked descendants of such an input.
+    tar --null --no-recursion -cf "$tmp/repository.tar" -T "$tmp/tracked-files"
     docker run --rm -i --network none --read-only \
       --tmpfs /tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777 \
       --cap-drop ALL --security-opt no-new-privileges "$image" --scan-archive <"$tmp/repository.tar"

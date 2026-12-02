@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT INT TERM
 site=$work/site
@@ -18,7 +18,10 @@ cmp "$root/coursework/B1-1/index.html" "$site/B1-1/index.html"
 diff -r "$root/coursework/B1-1/css" "$site/B1-1/css"
 diff -r "$root/coursework/B1-1/js" "$site/B1-1/js"
 grep -q 'href="B1-1/"' "$site/index.html"
-! grep -q 'href="B1-2/"' "$site/index.html"
+if grep -q 'href="B1-2/"' "$site/index.html"; then
+  printf 'A B1-1-only package must not link to B1-2\n' >&2
+  exit 1
+fi
 if sh "$root/scripts/package-pages.sh" "$site" >"$work/repeat.log" 2>&1; then
   printf 'Packaging must not overwrite an existing directory\n' >&2
   exit 1
@@ -46,4 +49,34 @@ ln -s "$dist/.env" "$dist/assets/link.js"
 if sh "$root/scripts/package-pages.sh" "$work/rejected-link" "$dist"; then
   printf 'Packaging must reject symlink assets\n' >&2; exit 1
 fi
+test ! -e "$work/rejected-link"
+
+# Test validation in a disposable source tree without changing the checkout.
+fixture=$work/fixture
+mkdir -p "$fixture/scripts" "$fixture/coursework/B1-1"
+cp "$root/scripts/package-pages.sh" "$fixture/scripts/"
+cp -R "$root/coursework/B1-1/index.html" "$root/coursework/B1-1/css" \
+  "$root/coursework/B1-1/js" "$root/coursework/B1-1/images" "$fixture/coursework/B1-1/"
+printf '%s\n' 'synthetic local file' >"$fixture/coursework/B1-1/css/local.txt"
+if sh "$fixture/scripts/package-pages.sh" "$work/rejected-portfolio"; then
+  printf 'B1-1 packaging must reject non-runtime files in asset directories\n' >&2
+  exit 1
+fi
+test ! -e "$work/rejected-portfolio"
+
+# Simulate a failed copy after packaging has reserved its destination.
+mkdir "$work/bin"
+cat >"$work/bin/cp" <<'EOF'
+#!/bin/sh
+case $1 in */B1-1/index.html) exit 73 ;; esac
+exec "$REAL_CP" "$@"
+EOF
+chmod +x "$work/bin/cp"
+status=0
+REAL_CP=$(command -v cp) PATH="$work/bin:$PATH" \
+  sh "$root/scripts/package-pages.sh" "$work/retry" || status=$?
+test "$status" -eq 73
+test ! -e "$work/retry" || { printf 'Failed packaging left a partial output\n' >&2; exit 1; }
+sh "$root/scripts/package-pages.sh" "$work/retry"
+cmp "$site/index.html" "$work/retry/index.html"
 printf 'Pages package checks passed: runtime allowlist, optional B1-2, no secrets/maps/symlinks/overwrite\n'

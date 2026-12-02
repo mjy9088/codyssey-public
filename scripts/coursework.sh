@@ -70,7 +70,8 @@ git -c core.quotePath=false ls-files --deduplicate >"$stage/tracked"
       ''|*[!a-zA-Z0-9_./@+-]*) printf 'Unsupported Docker context path: %s\n' "$path" >&2; exit 1 ;;
     esac
     case $path in justfile|mise.toml|.coursework-dev|.coursework-dev/*) printf 'Reserved tooling path: %s\n' "$path" >&2; exit 1 ;; esac
-    printf '!%s\n' "$path"
+    # Docker's exception also matches untracked children if a file becomes a directory.
+    printf '!%s\n%s/**\n' "$path" "$path"
     if [ "$action" = shell ]; then
       [ -e "$path" ] || [ -L "$path" ] || continue
       dir=$(dirname -- "$path")
@@ -83,7 +84,7 @@ git -c core.quotePath=false ls-files --deduplicate >"$stage/tracked"
       cp -p -- "$path" "$snapshot/$path"
     fi
   done <"$stage/tracked"
-  for path in $files; do printf '!%s\n' "$path"; done
+  for path in $files; do printf '!%s\n%s/**\n' "$path" "$path"; done
   cat "$templates/context-exclusions"
 } >"$snapshot/.coursework-dev/Dockerfile.dockerignore"
 

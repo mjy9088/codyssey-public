@@ -69,7 +69,11 @@ git_run() {
 GIT_MASTER=1 "$real_git" -c credential.helper= init -q "$repo"
 printf '%s\n' first >"$repo/coursework/demo/value.txt"
 printf '%s\n' blob >"$repo/coursework/not-a-tree"
+mkdir "$repo/coursework/demo/build"
+printf '%s\n' 'build/' >"$repo/coursework/demo/.gitignore"
+printf '%s\n' 'reviewed build input' >"$repo/coursework/demo/build/input.txt"
 git_run add .
+git_run add -f coursework/demo/build/input.txt
 GIT_AUTHOR_NAME=Test GIT_AUTHOR_EMAIL=test@example.invalid \
   GIT_COMMITTER_NAME=Test GIT_COMMITTER_EMAIL=test@example.invalid \
   git_run commit -q -m first
@@ -116,6 +120,8 @@ prepared=$(sed -n 's/^Prepared submission commit \([^ ]*\) from .*$/\1/p' "$tmp/
 [ -n "$prepared" ] || fail 'prepared commit was not reported'
 [ "$(git_run rev-parse "$prepared^")" = "$first" ] || fail '--source did not preserve the selected revision as parent'
 [ "$(git_run show "$prepared:value.txt")" = first ] || fail '--source exported content from a different revision'
+[ "$(git_run rev-parse "$prepared^{tree}")" = "$(git_run rev-parse "$first:coursework/demo")" ] ||
+  fail 'standalone export did not preserve the complete tracked tree'
 
 : >"$git_log"
 if run_publisher --source "$first" not-a-tree https://example.invalid/submission.git >"$tmp/bad.out" 2>&1; then

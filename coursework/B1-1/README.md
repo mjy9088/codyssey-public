@@ -168,6 +168,8 @@ Their relative URLs work under `/codyssey-public/B1-1/`. The site root contains 
 and `B1-2/` contains the separately built workshop planner. The combined workflow also requires
 the [B1-2 Firebase Repository secrets](../B1-2/README.md#github-pages-and-firebase). Run the packaging
 regression from the monorepo root with `sh tests/pages-package-test.sh`.
+The packager rejects symbolic links and non-runtime files in those asset directories.
+If copying fails, it removes the incomplete output so the same destination can be retried.
 
 The nested `.github/workflows/pages.yml` remains a standalone-subtree template; GitHub does not
 discover it while nested here. Publishing commits still requires separate approval. After the root

@@ -63,6 +63,26 @@ make_valid_fixture "$missing_link"
 printf '%s\n' '[missing](../absent.txt)' >"$missing_link/docs/guide.md"
 expect_failure "$missing_link" 'markdown-link: docs/guide.md -> ../absent.txt'
 
+fenced_link=$tmp/fenced-link
+make_valid_fixture "$fenced_link"
+cat >"$fenced_link/docs/guide.md" <<'EOF'
+````markdown
+```
+````
+[missing outside the fence](../absent.txt)
+EOF
+expect_failure "$fenced_link" 'markdown-link: docs/guide.md -> ../absent.txt'
+
+fenced_suffix=$tmp/fenced-suffix
+make_valid_fixture "$fenced_suffix"
+cat >"$fenced_suffix/docs/guide.md" <<'EOF'
+~~~text
+~~~not-a-closing-fence
+~~~
+[missing outside the fence](../absent.txt)
+EOF
+expect_failure "$fenced_suffix" 'markdown-link: docs/guide.md -> ../absent.txt'
+
 outside_link=$tmp/outside-link
 make_valid_fixture "$outside_link"
 printf '%s\n' 'private' >"$tmp/outside.txt"

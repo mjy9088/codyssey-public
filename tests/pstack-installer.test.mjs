@@ -246,6 +246,27 @@ test("non-regular source and destination entries are rejected", async (t) => {
   await assert.rejects(installSkills(second.source, second.home), /regular file|directory/);
 });
 
+test("staging setup failure removes transaction data and permits retry", async (t) => {
+  const { root, source, home } = await fixture();
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const skillsRoot = path.join(home, ".agents", "skills");
+  const mkdir = fs.mkdir.bind(fs);
+  let failSetup = true;
+  t.mock.method(fs, "mkdir", async (target, options) => {
+    if (failSetup && String(target).endsWith("/backup")) {
+      throw new Error("injected staging setup failure");
+    }
+    return mkdir(target, options);
+  });
+
+  await assert.rejects(installSkills(source, home), /injected staging setup failure/);
+  assert.deepEqual(await fs.readdir(skillsRoot), []);
+
+  failSetup = false;
+  await installSkills(source, home);
+  assert.equal(await fs.readFile(path.join(skillsRoot, "pstack.LICENSE"), "utf8"), "fixture license\n");
+});
+
 test("replacement failure restores prior skills and removes transaction data", async (t) => {
   const { root, source, home } = await fixture();
   t.after(() => fs.rm(root, { recursive: true, force: true }));

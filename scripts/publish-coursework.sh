@@ -85,7 +85,7 @@ fi
 
 stage=$(mktemp -d)
 worktree=$stage/worktree
-payload=$stage/payload
+generated=$stage/generated
 cleanup() {
   git -C "$root" worktree remove --force "$worktree" >/dev/null 2>&1 || :
   rm -rf "$stage"
@@ -96,19 +96,17 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 git worktree add --detach "$worktree" "$source_commit" >/dev/null
-materialized=false
 if [ -f "$worktree/scripts/coursework.sh" ]; then
   sh "$worktree/scripts/coursework.sh" materialize "$project"
-  materialized=true
+  mkdir "$generated"
+  mv "$worktree/$subtree/mise.toml" "$worktree/$subtree/justfile" \
+    "$worktree/$subtree/.coursework-dev" "$generated/"
 fi
-mkdir "$payload"
-mv "$worktree/$subtree" "$payload/root"
 
-git -C "$worktree" rm -r --quiet -- .
-find "$payload/root" -mindepth 1 -maxdepth 1 -exec mv {} "$worktree"/ \;
-git -C "$worktree" add -A
-
-if [ "$materialized" = true ]; then
+# Keep the committed tree intact instead of re-adding files through ignore rules and filters.
+git -C "$worktree" read-tree --reset -u "$source_commit:$subtree"
+if [ -d "$generated" ]; then
+  mv "$generated/mise.toml" "$generated/justfile" "$generated/.coursework-dev" "$worktree/"
   git -C "$worktree" add -f -- mise.toml justfile .coursework-dev
 fi
 git -C "$worktree" commit --quiet \

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 temporary=$(mktemp -d)
 image="repository-context-probe-$$"
 cleanup() {
@@ -49,3 +49,30 @@ for area in coursework environment; do
   done
 done
 printf 'Docker context privacy probes passed for %s active projects.\n' "$count"
+
+# A tracked path replaced by a directory must not admit untracked descendants.
+fixture=$temporary/repo
+course=$fixture/coursework/B2-1
+mkdir -p "$course" "$fixture/scripts"
+cp "$root/scripts/coursework.sh" "$fixture/scripts/"
+cp -R "$root/coursework-tools" "$fixture/"
+git -C "$fixture" init -q
+touch "$course/workflow.just" "$course/replaced.txt" "$course/kept.txt"
+git -C "$fixture" add coursework
+sh "$fixture/scripts/coursework.sh" materialize B2-1
+rm "$course/replaced.txt"
+mkdir "$course/replaced.txt"
+printf '%s\n' 'synthetic local file' >"$course/replaced.txt/local.txt"
+printf '%s\n' 'FROM scratch' 'COPY . /' >"$course/.coursework-dev/Dockerfile"
+if ! docker build --network none --file "$course/.coursework-dev/Dockerfile" \
+  --output "type=local,dest=$temporary/export" "$course" >"$temporary/build.log" 2>&1; then
+  cat "$temporary/build.log" >&2
+  exit 1
+fi
+test -f "$temporary/export/kept.txt"
+test -f "$temporary/export/mise.toml"
+test ! -e "$temporary/export/replaced.txt/local.txt" || {
+  printf '%s\n' 'Generated Docker context included an untracked descendant' >&2
+  exit 1
+}
+printf '%s\n' 'Generated coursework Docker context privacy probe passed.'
