@@ -20,7 +20,8 @@ export const WorkshopsPage = () => {
     () => z.object({ workshopDeleted: z.literal(true) }).safeParse(navigationState).success,
   )
   useEffect(() => {
-    if (deletedNotice) navigate({ pathname, search, hash }, { replace: true, state: null })
+    // BrowserRouter and HashRouter use synchronous declarative navigation.
+    if (deletedNotice) void navigate({ pathname, search, hash }, { replace: true, state: null })
   }, [deletedNotice, hash, navigate, pathname, search])
   const { state, reload } = useWorkshops()
   const [query, setQuery] = useState("")

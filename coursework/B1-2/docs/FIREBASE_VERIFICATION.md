@@ -9,7 +9,7 @@ the production-built app rather than substituting mocked authentication or a dat
 
 - Installed application dependencies from this directory's `package-lock.json`.
 - Installed operator dependencies from `ops/firebase/package-lock.json`; this pins the
-  native runner's Firebase CLI to 15.35.0. The existing Docker emulator retains its
+  native runner's Firebase CLI to 15.37.0. The existing Docker emulator retains its
   separately pinned CLI version. These are different runtime environments, not interchangeable
   container/VM evidence.
 - Java 21 or later on `PATH` and a working headless Chromium. If the Playwright browser

@@ -10,7 +10,6 @@ from .errors import InputError, TransactionIdExhaustedError
 from .models import (
     ImportResult,
     ExportSelection,
-    Money,
     SearchCriteria,
     Summary,
     Transaction,
@@ -22,7 +21,6 @@ from .models import (
     parse_category,
     parse_date,
     parse_month,
-    parse_type,
 )
 from .storage import LedgerStore
 

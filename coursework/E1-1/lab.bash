@@ -2,7 +2,8 @@
 set -Eeuo pipefail
 
 readonly SERVICE="workstation"
-readonly SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 readonly READY_ATTEMPTS="${LAB_READY_ATTEMPTS:-30}"
 readonly -a STEPS=(
   scripts/10-cli-and-permissions.bash

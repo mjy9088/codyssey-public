@@ -2,9 +2,6 @@
 """Exercise recovery for the disposable macOS image provisioners."""
 import os
 import plistlib
-import pty
-import select
-import time
 from pathlib import Path
 import subprocess
 import tempfile

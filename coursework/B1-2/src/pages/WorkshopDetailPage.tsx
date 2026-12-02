@@ -39,7 +39,7 @@ const ReadyWorkshopDetail = ({ item }: { readonly item: Workshop }) => {
     try {
       await removeWorkshop(item.id)
       if (lifetime.current !== lifetimeId) return
-      navigate("/workshops", { state: { workshopDeleted: true } })
+      await navigate("/workshops", { state: { workshopDeleted: true } })
     } catch {
       if (lifetime.current !== lifetimeId) return
       setDeleteError("Workshop could not be deleted. Try again.")

@@ -5,15 +5,29 @@ case $#:${1:-docker} in
     *) printf '%s\n' 'Usage: sh scripts/verify.sh [docker]' >&2; exit 2 ;;
 esac
 
-root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 stage=$(mktemp -d)
-trap 'rm -rf "$stage"' EXIT
+compose_ready=false
+cleanup() {
+    status=$?
+    trap - EXIT
+    if "$compose_ready" && ! docker compose down --volumes --remove-orphans --rmi local; then
+        printf '%s\n' "Could not remove Compose resources for $COMPOSE_PROJECT_NAME." >&2
+        [ "$status" -ne 0 ] || status=1
+    fi
+    if ! rm -rf "$stage"; then
+        [ "$status" -ne 0 ] || status=1
+    fi
+    exit "$status"
+}
+trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 cd "$stage"
 # Keep the staging root private, but let the nested NGINX worker read its assets.
 umask 022
-export COMPOSE_PROJECT_NAME="e1-1-verify-$(basename "$stage" | tr '[:upper:].' '[:lower:]-')"
+COMPOSE_PROJECT_NAME="e1-1-verify-$(basename "$stage" | tr '[:upper:].' '[:lower:]-')"
+export COMPOSE_PROJECT_NAME
 export COMPOSE_FILE=docker-compose.yml:verify-compose.yml
 export LAB_GIT_NAME=workstation-student LAB_GIT_EMAIL=student@example.invalid
 
@@ -39,16 +53,7 @@ services:
     ports: !reset []
 YAML
 
-cleanup() {
-    status=$?
-    trap - EXIT
-    if ! docker compose down --volumes --remove-orphans --rmi local; then
-        printf '%s\n' "Could not remove Compose resources for $COMPOSE_PROJECT_NAME." >&2
-        [ "$status" -ne 0 ] || status=1
-    fi
-    rm -rf "$stage"
-    exit "$status"
-}
 docker compose config --quiet
-trap cleanup EXIT
-bash lab.bash run
+compose_ready=true
+# Keep the lab exit code explicit even when the EXIT trap has to tear down Compose.
+bash lab.bash run || exit "$?"

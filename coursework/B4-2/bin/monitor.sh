@@ -13,27 +13,39 @@ test "$pid" -gt 0 && test "$count" -gt 0 || exit 2
 case "$interval" in
   ''|*[!0-9.]*|*.*.*|.) echo 'INTERVAL must be a non-negative decimal number of seconds' >&2; exit 2 ;;
 esac
+export LC_ALL=C
 mkdir -p "$(dirname "$log")"
-read_starttime() {
-  stat_line=$(cat "/proc/$1/stat" 2>/dev/null || true)
-  test -n "$stat_line" || return 1
-  stat_fields=${stat_line##*) }
-  printf '%s\n' "$stat_fields" | awk 'NF >= 20 && $20 ~ /^[0-9]+$/ { print $20 }'
-}
-start=$(read_starttime "$pid" || true)
-test -n "$start" || { echo "process not found: $pid" >&2; exit 1; }
+ticks_per_second=$(getconf CLK_TCK)
+page_size=$(getconf PAGESIZE)
+start=
+previous_elapsed=0
+previous_ticks=0
 i=0
 while test "$i" -lt "$count"; do
-  test -r "/proc/$pid/stat" || break
-  current=$(read_starttime "$pid" || true)
-  test "$current" = "$start" || break
-  values=$(ps -o %cpu=,rss=,stat=,nlwp= -p "$pid" | awk 'NF == 4 {print $1, $2, $3, $4}')
-  test -n "$values" || break
-  set -- $values
+  # Read the process fields together; spawning ps for each sample competes with
+  # the short-lived process on the guest's single vCPU.
+  sample=$(awk -v hz="$ticks_per_second" -v page="$page_size" -v start="$start" \
+    -v before="$previous_elapsed" -v previous_ticks="$previous_ticks" '
+    FILENAME == ARGV[1] { elapsed = $1; next }
+    {
+      if (!sub(/^.*\) /, "") || NF < 22 || $20 !~ /^[0-9]+$/) next
+      if (start != "" && $20 != start) exit 1
+      ticks = $12 + $13
+      cpu = start != "" && elapsed > before ? 100 * (ticks - previous_ticks) / hz / (elapsed - before) : 0
+      printf "%s %.0f %s %.1f %.0f %s %s\n", $20, ticks, elapsed, cpu, $22 * page / 1024, $1, $18
+    }
+  ' /proc/uptime "/proc/$pid/stat" 2>/dev/null) || sample=
+  if test -z "$sample"; then
+    test "$i" -ne 0 || { echo "process not found: $pid" >&2; exit 1; }
+    break
+  fi
+  read -r start previous_ticks elapsed cpu rss state threads <<EOF
+$sample
+EOF
+  previous_elapsed=$elapsed
   timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
-  elapsed=$(awk '{printf "%.2f", $1}' /proc/uptime)
   printf 'timestamp=%s elapsed=%s pid=%s cpu_pct=%s rss_kb=%s state=%s threads=%s\n' \
-    "$timestamp" "$elapsed" "$pid" "$1" "$2" "$3" "$4" | tee -a "$log"
+    "$timestamp" "$elapsed" "$pid" "$cpu" "$rss" "$state" "$threads" | tee -a "$log"
   i=$((i + 1))
   sleep "$interval"
 done

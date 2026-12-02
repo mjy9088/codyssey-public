@@ -54,10 +54,13 @@ raw logs.
 
 ## Monitor output
 
-`bin/monitor.sh PID LOG [COUNT [INTERVAL]]` samples only the named process. It parses start time only
-after the closing parenthesis in `/proc/PID/stat`, so spaces or `)` in the process name do not shift
-fields. Each line includes a UTC timestamp, kernel uptime, PID, process CPU percentage, RSS in KiB,
-process state, and thread count. `ps %CPU` is a lifetime average, not an instantaneous CPU sample.
+`bin/monitor.sh PID LOG [COUNT [INTERVAL]]` samples only the named process. It reads start time,
+CPU ticks, resident pages, kernel process state, and thread count from one `/proc/PID/stat`
+snapshot. It parses fields after the closing parenthesis so spaces or `)` in the process name do
+not shift fields. Each line adds a UTC timestamp and kernel uptime and converts RSS to KiB. CPU
+percentage uses tick and uptime deltas, converted with `getconf CLK_TCK`. The first sample reports
+`0.0` because no interval has elapsed. This avoids the `ps %CPU` lifetime average, which can also
+report zero in a container PID namespace.
 `/proc/uptime` refers to the Docker host kernel in container mode and the guest kernel under QEMU. The
 synthetic deadlock test requires the same thread IDs, bounded RSS variation, an unchanged final log,
 and a live process across the sample window; a live PID alone is never treated as proof of deadlock.

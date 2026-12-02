@@ -12,11 +12,11 @@ from quiz_game.storage import StateSaveError, load_state
 
 class ApplicationFlowTest(unittest.TestCase):
     def test_interrupted_input_retries_failed_persistence_before_exit(self) -> None:
+        real_save = application.save_state
         for interruption in (KeyboardInterrupt(), EOFError()):
             with self.subTest(interruption=type(interruption).__name__):
                 with tempfile.TemporaryDirectory() as directory:
                     state_path = Path(directory) / "state.json"
-                    real_save = application.save_state
                     attempts = 0
 
                     def fail_first_save(path, state):

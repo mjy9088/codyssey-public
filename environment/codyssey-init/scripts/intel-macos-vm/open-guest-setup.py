@@ -16,8 +16,8 @@ def focus_finder(connection):
     # macOS Option-Command-Space opens a Finder search window.
     keys = (0xffe9, 0xffeb, 0x20)
     for down, sequence in ((1, keys), (0, reversed(keys))):
-        for key in sequence:
-            connection.sendall(struct.pack(">BBHI", 4, down, 0, key))
+        for keysym in sequence:
+            connection.sendall(struct.pack(">BBHI", 4, down, 0, keysym))
             time.sleep(0.15)
 
 def type_password(connection, password):

@@ -28,3 +28,9 @@ Run `mise tasks` to discover the root entry points. See [Coursework development]
 for course-local commands, optional repository tools, and the Docker-only launcher.
 From the root, `mise exec -- just submit B2-1` prepares a standalone submission
 locally; it does not push.
+
+See the [directory map](DIRECTORY.md) for the tracked project roots and their
+subdirectories. Repository CI checks this map and uses pinned Ruff, Biome and
+ShellCheck, plus Zsh syntax checks. New findings fail CI; when a legacy finding
+is removed, remove its matching entry from `scripts/quality/baseline.json` too.
+Docker, QEMU, and dependency audit jobs report separately.

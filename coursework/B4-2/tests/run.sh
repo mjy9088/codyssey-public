@@ -66,6 +66,7 @@ sh -c 'printf "odd ) name\n" >/proc/self/comm; while :; do :; done' &
 parse_pid=$!
 "$root/bin/monitor.sh" "$parse_pid" "$out/stat-parser.monitor.log" 1 0 >/dev/null
 grep -q "pid=$parse_pid " "$out/stat-parser.monitor.log"
+grep -q ' cpu_pct=0\.0 ' "$out/stat-parser.monitor.log"
 kill "$parse_pid"
 wait "$parse_pid" 2>/dev/null || true
 parse_pid=
@@ -119,13 +120,23 @@ echo "MEMORY-CHECK before-rss-kb=$mem_before_first..$mem_before_max after-rss-kb
 
 run_monitored cpu-before env CPU_MAX_OCCUPY=25 "$fixture" cpu
 run_monitored cpu-after env CPU_MAX_OCCUPY=100 "$fixture" cpu
-grep -q 'WATCHDOG SIGTERM observed; application stopped by policy' "$out/cpu-before.app.log"
-grep -q 'WATCHDOG threshold exceeded' "$out/cpu-before.app.log"
-grep -q 'CPU_CONTROL_COMPLETED' "$out/cpu-after.app.log"
-test "$(cat "$out/cpu-before.status")" -eq 43
-test "$(cat "$out/cpu-after.status")" -eq 0
-cpu_peak=$(awk '{ for (i=1; i<=NF; i++) if ($i ~ /^cpu_pct=/) { split($i, value, "="); if (value[2]+0 > max) max=value[2]+0 } } END {print max+0}' "$out/cpu-before.monitor.log")
-awk -v peak="$cpu_peak" 'BEGIN {exit !(peak >= 50)}'
+cpu_peak=0
+if test -f "$out/cpu-before.monitor.log"; then
+  cpu_peak=$(metric_max cpu_pct <"$out/cpu-before.monitor.log")
+fi
+before_status=$(cat "$out/cpu-before.status")
+after_status=$(cat "$out/cpu-after.status")
+if ! { test "$before_status" -eq 43 && test "$after_status" -eq 0 &&
+    grep -q 'WATCHDOG SIGTERM observed; application stopped by policy' "$out/cpu-before.app.log" &&
+    grep -q 'WATCHDOG threshold exceeded' "$out/cpu-before.app.log" &&
+    grep -q 'CPU_CONTROL_COMPLETED' "$out/cpu-after.app.log" &&
+    awk -v peak="$cpu_peak" 'BEGIN {exit !(peak >= 50)}'; }; then
+  printf 'CPU-CHECK-FAILURE peak_pct=%s status-before=%s status-after=%s\n' \
+    "$cpu_peak" "$before_status" "$after_status" >&2
+  cat "$out/cpu-before.app.log" "$out/cpu-after.app.log" >&2
+  if test -f "$out/cpu-before.monitor.log"; then cat "$out/cpu-before.monitor.log" >&2; fi
+  exit 1
+fi
 echo "CPU-CHECK peak_pct=$cpu_peak threshold-before=25 watchdog-exit=yes threshold-after=100 control-completed=yes"
 
 env MULTI_THREAD_ENABLE=true "$fixture" deadlock >"$out/deadlock-before.app.log" 2>&1 &

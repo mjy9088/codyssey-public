@@ -8,7 +8,7 @@ It does not run during a frontend build, Pages deployment, or emulator verificat
 
 Firebase CLI **15.6.0** introduced Authentication provider deployment. Its documented
 configuration is `auth.providers.anonymous: true`, applied with `firebase deploy --only auth`.
-The operator image pins CLI **15.35.0** and its transitive dependencies using a separate npm lockfile.
+The operator image pins CLI **15.37.0** and its transitive dependencies using a separate npm lockfile.
 The emulator image remains on its existing CLI version; changing real-server configuration
 does not require changing the local lab.
 

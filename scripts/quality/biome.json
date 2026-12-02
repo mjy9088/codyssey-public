@@ -1,0 +1,31 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.9/schema.json",
+  "files": { "includes": ["**", "!!**/biome.json", "!!**/biome.jsonc"] },
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "correctness": {
+        "noPlaywrightMissingAwait": "error",
+        "noUnreachable": "error",
+        "noUnreachableSuper": "error",
+        "noUnusedImports": "error",
+        "noUnusedPrivateClassMembers": "error",
+        "noUnusedVariables": "error",
+        "noUnsafeFinally": "error",
+        "noUnsafeOptionalChaining": "error"
+      },
+      "suspicious": {
+        "noAsyncPromiseExecutor": "error",
+        "noControlCharactersInRegex": "error",
+        "noDuplicateCase": "error",
+        "noImportCycles": "error",
+        "noUnassignedVariables": "error",
+        "noUnsafeNegation": "error"
+      },
+      "nursery": {
+        "noFloatingPromises": "error",
+        "noMisusedPromises": "error"
+      }
+    }
+  }
+}
