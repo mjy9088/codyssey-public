@@ -50,6 +50,34 @@ test("creates, filters, edits, and deletes workshops through the real emulator",
   await expect(page.getByRole("status")).toHaveCount(0)
 })
 
+test("current schedule combines facilitator and status filters and resets pagination", async ({
+  page,
+}) => {
+  await page.goto("/workshops")
+  await page.getByRole("button", { name: "Load sample schedule" }).click()
+  await expect(page.getByText("5 results", { exact: true })).toBeVisible()
+  const pages = page.getByRole("navigation", { name: "Workshop pages" })
+  await pages.getByRole("button", { name: "Next" }).click()
+  await expect(pages).toContainText("Page 2 of 2")
+  await expect(page.getByRole("link", { name: "Patch visible denim" })).toBeVisible()
+
+  const search = page.getByRole("searchbox", { name: "Search workshops" })
+  const status = page.getByRole("combobox", { name: "Status" })
+  await search.fill("mArA cHeN")
+  await expect(page.getByText("1 result", { exact: true })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Repair a desk lamp" })).toBeVisible()
+  await expect(pages).toContainText("Page 1 of 1")
+
+  await status.selectOption("full")
+  await expect(page.getByText("0 results", { exact: true })).toBeVisible()
+  await expect(page.getByRole("heading", { name: "No matching workshops" })).toBeVisible()
+  await search.clear()
+  await expect(page.getByText("1 result", { exact: true })).toBeVisible()
+  await expect(page.getByRole("link", { name: "Print a field notebook" })).toBeVisible()
+  await status.selectOption("all")
+  await expect(pages).toContainText("Page 1 of 2")
+})
+
 test("shows validation and creates a workshop from controlled input", async ({ page }) => {
   await page.goto("/workshops")
   await expect(page.getByText("The schedule is clear")).toBeVisible()

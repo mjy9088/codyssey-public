@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
@@ -73,6 +74,35 @@ class PersistenceRegressionTests(unittest.TestCase):
 
         # Then the active file is unchanged.
         self.assertEqual(self.store.transactions_path.read_bytes(), original)
+
+    def test_cli_reader_sees_old_ledger_until_replacement_commits(self) -> None:
+        first = self.service.add(TransactionDraft("2026-05-01", "expense", "food", "100", "original memo", ""))
+        second = self.service.add(TransactionDraft("2026-05-02", "expense", "food", "200", "unchanged memo", ""))
+        updated = first.changed(TransactionChanges(memo="replacement memo"))
+
+        def list_from_new_process() -> str:
+            return subprocess.run(
+                [sys.executable, "-m", "budget_app", "--data-dir", str(self.data_dir), "list"],
+                cwd=Path(__file__).resolve().parents[1],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=10,
+            ).stdout
+
+        def replacement() -> Iterator[Transaction]:
+            yield updated
+            listing = list_from_new_process()
+            self.assertIn("original memo", listing)
+            self.assertIn("unchanged memo", listing)
+            self.assertNotIn("replacement memo", listing)
+            yield second
+
+        self.store.replace_transactions(replacement())
+        listing = list_from_new_process()
+        self.assertIn("replacement memo", listing)
+        self.assertIn("unchanged memo", listing)
+        self.assertNotIn("original memo", listing)
 
     def test_persisted_transaction_when_id_is_malformed_is_rejected_at_boundary(self) -> None:
         # Given otherwise valid JSONL with an invalid id

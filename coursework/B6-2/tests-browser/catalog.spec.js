@@ -146,3 +146,33 @@ test("mobile catalog search and empty states do not overflow", async ({ page }) 
     expect(viewportFits).toBe(true)
   })
 })
+
+test("rejects invalid form tokens without altering the catalog and allows a fresh submission", async ({ page, request }) => {
+  const book = { title: "Synthetic request test", author: "Fixture Author", year: "2024" }
+  const csrfToken = () => page.locator('input[name="csrf_token"]').getAttribute("value")
+  const submit = (path, fields, token) => request.post(path, {
+    form: { ...fields, csrf_token: token },
+    maxRedirects: 0,
+  })
+
+  await page.goto("/books/new")
+  const deniedCreate = await submit("/books", book, "invalid-test-token")
+  expect(deniedCreate.status()).toBe(403)
+  await page.goto("/books?q=Synthetic%20request%20test")
+  await expect(page.getByRole("link", { name: book.title, exact: true })).toHaveCount(0)
+
+  await page.goto("/books/new")
+  const created = await submit("/books", book, await csrfToken())
+  expect(created.status()).toBe(303)
+  const detail = new URL(created.headers().location, page.url()).pathname
+  const changed = { ...book, title: "Unauthorized replacement" }
+  expect((await submit(`${detail}/edit`, changed, "invalid-test-token")).status()).toBe(403)
+  expect((await submit(`${detail}/delete`, {}, "invalid-test-token")).status()).toBe(403)
+  await page.goto(detail)
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(book.title)
+
+  await page.goto(`${detail}/delete`)
+  const deleted = await submit(`${detail}/delete`, {}, await csrfToken())
+  expect(deleted.status()).toBe(303)
+  expect((await page.goto(detail))?.status()).toBe(404)
+})
