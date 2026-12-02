@@ -1,5 +1,6 @@
 **/.git
 **/.local
+**/.coursework-state
 **/.env
 **/.env.*
 **/*.key

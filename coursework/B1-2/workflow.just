@@ -1,18 +1,16 @@
-# Exercise the production build, real local Firebase emulators, and Chromium flows.
-demo:
-    node scripts/verify-native.mjs --demo
+run_targets := 'demo'
+server_targets := 'demo'
+minimum_environment := 'local'
+verifier := 'standard'
+
+# Run the interactive planner and its emulators in the foreground.
+_run-demo: (_server-demo 'foreground')
 
 # Check types, unit behavior, browser flows, and the owner-isolation policy.
-check:
+_test-local:
     npm run check
     npm test
     node scripts/verify-native.mjs
 
-# Start the interactive planner and both emulators using Compose.
-preview:
-    docker compose -f compose.yaml -f compose.preview.yaml up --build --wait
-    @echo 'http://127.0.0.1:8088 (stop with just stop-preview)'
-
-# Shut down the interactive preview and erase its disposable emulator data.
-stop-preview:
-    docker compose -f compose.yaml -f compose.preview.yaml down --volumes
+# Start and stop the planner and its emulators as one group.
+_server-demo action: (_compose action 'web firebase' 'compose.preview.yaml')

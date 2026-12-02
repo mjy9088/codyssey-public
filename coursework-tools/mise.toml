@@ -1,7 +1,9 @@
+[tools]
+just = "1.43.1"
 
 [settings]
 all_compile = false
 
 [tasks.setup]
 description = "Install the coursework toolchain and locked dependencies"
-run = "mise install && mise exec -- just install"
+run = "mise install && mise exec -- just bootstrap"

@@ -11,8 +11,8 @@
 
 ## Tooling and automation
 
-- Declare tool versions through shared coursework materialization; do not edit the generated `mise.toml`.
-- Put routine project commands in `workflow.just`, imported by the generated Justfile. Prefer `just test`, `just check`, `just run`, and `just analyze` over repeatedly documenting long command lines.
+- Declare course-specific tool pins in `.mise.toml`; do not edit a generated submission `mise.toml`.
+- Put routine project commands in `workflow.just`, imported by the shared Just interface. Prefer `just test`, `just run`, and `just run analyze` over repeatedly documenting long command lines.
 - Prefer a `just` recipe over adding a shell script when the task is short and project-local.
 - When a shell script is genuinely useful, invoke it explicitly as `sh path/to/script.sh`. Do not rely on executable permission bits being preserved or shared by Git.
 - Keep text-file behavior consistent through `.editorconfig` and `.gitattributes`; avoid committing generated caches or machine-specific files.
@@ -26,7 +26,7 @@ Apply the same rule to videos, manually copied output, committed generated files
 ## Definition of done
 
 - `just run` starts both interactive modes through the mode selector.
-- `just analyze` completes the bundled `data.json` analysis.
-- `just test` passes all unit tests, and `just check` performs the full local verification.
+- `just run analyze` completes the bundled `data.json` analysis.
+- `just test` passes the full local verification suite.
 - README commands match the actual behavior.
 - Required source files and the result report exist, with no caches or personal environment files committed.

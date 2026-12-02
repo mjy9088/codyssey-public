@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+mkdir -p /proc /sys /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs dev /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o gid=5,mode=620 devpts /dev/pts
+mount -t tmpfs -o mode=1777 tmpfs /dev/shm
+ip link set lo up
+cd /workspace/course
+export PATH=/opt/coursework/mise/shims:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export MISE_DATA_DIR=/opt/coursework/mise MISE_CACHE_DIR=/home/coursework/.cache/mise
+export MISE_TRUSTED_CONFIG_PATHS=/workspace/course
+export PLAYWRIGHT_BROWSERS_PATH=/opt/coursework/browsers TERM=vt100
+if grep -qw coursework.test /proc/cmdline; then
+  if su -s /bin/sh coursework -c 'mise exec -- just test local'; then
+    printf '\nCOURSEWORK-VM-TEST-PASS\n'
+  fi
+else
+  case "$(uname -m)" in aarch64) serial=/dev/ttyAMA0 ;; *) serial=/dev/ttyS0 ;; esac
+  setsid -c su -s /bin/sh coursework -c 'mise exec -- bash --noprofile --norc -i' <"$serial" >"$serial" 2>&1 || :
+fi
+exec busybox poweroff -f

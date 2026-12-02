@@ -1,0 +1,2 @@
+[tools]
+"conda:sqlite" = "3.49.2"

@@ -1,0 +1,47 @@
+#!/bin/sh
+set -efu
+bin=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+root=$(CDPATH='' cd -- "$bin/../.." && pwd -P)
+# Keep the original PATH for child processes; skip this wrapper only for lookup.
+real=$(IFS=:; for dir in $PATH; do
+  dir=${dir:-.}
+  if [ -x "$dir/just" ] && [ -f "$dir/just" ] && ! [ "$dir/just" -ef "$bin/just" ]; then
+    command -v -- "$dir/just"
+    exit
+  fi
+done)
+if [ -z "$real" ]; then printf 'Install Just with mise install first.\n' >&2; exit 127; fi
+case "$real" in /*) ;; *) real=$(pwd -P)/$real ;; esac
+
+# Explicit Just file/directory overrides retain the native CLI behavior.
+if [ -n "${JUST_JUSTFILE-}${JUST_WORKING_DIRECTORY-}" ]; then exec "$real" "$@"; fi
+for arg do
+  case $arg in
+    --) break ;;
+    -f*|-d*|--justfile|--justfile=*|--working-directory|--working-directory=*|--global-justfile|-g)
+      exec "$real" "$@" ;;
+    [!-]*) break ;;
+  esac
+done
+cwd=$(pwd -P)
+case $cwd in
+  "$root"/coursework/*)
+    course=$cwd
+    course=${course#"$root"/coursework/}
+    course=${course%%/*}
+    project=$root/coursework/$course
+    [ -f "$project/workflow.just" ] || exec "$real" "$@"
+    ;;
+  *) exec "$real" "$@" ;;
+esac
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+ln -s "$project/workflow.just" "$stage/workflow.just"
+ln -s "$root/coursework-tools" "$stage/.coursework-dev"
+cp "$root/coursework-tools/standalone.just" "$stage/justfile"
+export COURSEWORK_DEV_TOOLS="$root/coursework-tools"
+export COURSEWORK_PROJECT="$course"
+"$real" --justfile "$stage/justfile" --working-directory "$project" "$@"

@@ -65,24 +65,24 @@ git version 2.54.0
 
 ### Supported coursework workflow
 
-From the monorepo root, run `just materialize E1-1`, then enter `coursework/E1-1`.
-Standalone submissions already contain the generated tools. From the course root:
+Enter `coursework/E1-1` in the monorepo, or the root of a standalone submission.
+In the monorepo, review and trust the root mise config first.
 
 ```sh
 mise trust
-mise run setup
-mise exec -- just demo
-mise exec -- just check
-mise exec -- just verify-docker
+mise install
+mise exec -- just bootstrap
+mise exec -- just run demo
+mise exec -- just test local
+mise exec -- just test docker
 ```
 
 The host demo runs only file operations and permissions in a temporary directory
-using Bash and GNU coreutils. `check` adds syntax checks and the offline lab CLI
-tests. On a Docker host without mise, use `sh scripts/coursework.sh shell E1-1 --
-just check` from the monorepo root, or `sh .coursework-dev/shell.sh -- just check`
-from a standalone submission. The development shell is not the DinD workstation.
+using Bash and GNU coreutils. `test local` adds syntax checks and the offline lab CLI
+tests. `just shell docker` opens an unprivileged development shell; it is not the
+DinD workstation. `just test vm` runs the native checks in a disconnected guest.
 
-`verify-docker` requires a local Docker daemon that supports privileged DinD and
+`test docker` requires a local Docker daemon that supports privileged DinD and
 Compose v2.24.4 or newer. It runs the entire lab in a temporary snapshot with a
 synthetic Git origin (configuration only), no published host ports, and a fresh
 nested daemon volume. It removes the snapshot and Compose resources on exit.

@@ -1,5 +1,10 @@
+run_targets := 'demo'
+server_targets := ''
+minimum_environment := 'local'
+verifier := 'standard'
+
 # Show commit and PR drafts from a synthetic repository; no API or existing diff.
-demo:
+_run-demo:
     #!/bin/sh
     set -eu
     export PYTHONPATH="$PWD/src" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
@@ -16,6 +21,6 @@ demo:
     python -m ai_git_review.cli pr
 
 # Run the standard-library tests and source contracts (no API access).
-check:
+_test-local:
     PYTHONPATH=src python tests/run.py
     sh verify/test-source-contract.sh .

@@ -55,9 +55,10 @@ The destination defaults to
 defaults to `main`. Pass `DESTINATION` and, if needed, `TARGET_BRANCH` after the
 coursework identifier to override those defaults.
 
-`just submit B2-1` prepares from `HEAD` locally and never prompts or pushes. Use
-`sh scripts/publish-coursework.sh --prepare --source REVISION B2-1` without Just
-or to prepare a specific revision. Inspect the reported commit before transfer.
+From the monorepo root, `mise exec -- just submit B2-1` (or `just submit B2-1`
+with mise shell activation) prepares from `HEAD` locally and never prompts or
+pushes. Use `sh scripts/publish-coursework.sh --prepare --source REVISION B2-1`
+without Just or to prepare a specific revision. Inspect the reported commit.
 Without `--prepare`, the script asks for explicit confirmation on a terminal
 before force-pushing; a noninteractive invocation does not push. A confirmed
 run overwrites a diverged destination branch, so verify the approved destination

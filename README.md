@@ -14,13 +14,17 @@ curl -fsSL bit.ly/cody-init | sh
 
 ## Local development tools
 
-Install the shared command-line tools with [mise](https://mise.jdx.dev/):
+From a fresh clone, use [mise](https://mise.jdx.dev/) to set up and run a
+course by name. No system Just is needed. Review `mise.toml` before trusting it.
 
 ```sh
-mise install
+mise trust mise.toml
+mise run course:setup B2-1
+mise run course B2-1 run demo
+mise run course B2-1 test
 ```
 
-The repository configuration pins Node.js, pnpm, Python, uv, and ShellCheck.
-See [Coursework development](docs/COURSEWORK_DEVELOPMENT.md) for per-course setup,
-local verification, runnable demos, and the Docker development shell. Use
-`just submit B6-3` to prepare a standalone submission locally; it does not push.
+Run `mise tasks` to discover the root entry points. See [Coursework development](docs/COURSEWORK_DEVELOPMENT.md)
+for course-local commands, optional repository tools, and the Docker-only launcher.
+From the root, `mise exec -- just submit B2-1` prepares a standalone submission
+locally; it does not push.

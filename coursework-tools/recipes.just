@@ -1,13 +1,17 @@
 export PLAYWRIGHT_BROWSERS_PATH := env_var_or_default('PLAYWRIGHT_BROWSERS_PATH', '0')
+export COURSEWORK_JUST := just_executable()
+export COURSEWORK_JUSTFILE := justfile()
+export COURSEWORK_DEV_TOOLS := env_var_or_default('COURSEWORK_DEV_TOOLS', '.coursework-dev')
+workflow := quote(COURSEWORK_DEV_TOOLS + '/workflow.sh')
+servers := quote(COURSEWORK_DEV_TOOLS + '/servers.sh')
 
 # List the available coursework workflows.
+[default]
 default:
-    @just --list
-
-import 'workflow.just'
+    @sh {{workflow}} list {{quote(run_targets)}} {{quote(server_targets)}}
 
 # Install locked dependencies after the runtime tools are available.
-install:
+bootstrap:
     #!/bin/sh
     set -eu
     if [ -f uv.lock ]; then uv sync --locked; fi
@@ -45,14 +49,30 @@ _python-check:
     uv run --locked basedpyright
     uv run --locked python -m pytest
 
-# Run the course's isolated Docker verification.
-verify-docker:
-    sh scripts/verify.sh docker
+# Start background servers (default: auto; see `just` for groups).
+start target='auto':
+    @sh {{servers}} lifecycle start {{quote(target)}} {{quote(server_targets)}}
 
-# Run the course's QEMU guest verification (requires Docker).
-verify-vm:
-    sh scripts/verify.sh vm
+# Stop background servers and remove their disposable data (default: all).
+stop target='all':
+    @sh {{servers}} lifecycle stop {{quote(target)}} {{quote(server_targets)}}
 
-# Open a disposable Docker development shell; no host tools besides Docker and sh.
-shell:
-    sh .coursework-dev/shell.sh
+# Recreate background servers (default: auto, only currently running groups).
+restart target='auto':
+    @sh {{servers}} lifecycle restart {{quote(target)}} {{quote(server_targets)}}
+
+# Run a foreground application or example (see `just` for targets).
+[positional-arguments]
+run target='' *args:
+    @sh {{workflow}} run {{quote(run_targets)}} "$@"
+
+# Open a shell in the selected environment, without running checks.
+shell environment='auto' profile='default':
+    @sh {{workflow}} environment shell {{quote(environment)}} {{quote(profile)}} {{minimum_environment}} {{verifier}}
+
+# Verify in auto, local, docker, or vm (default: auto).
+test environment='auto' profile='default':
+    @sh {{workflow}} environment test {{quote(environment)}} {{quote(profile)}} {{minimum_environment}} {{verifier}}
+
+_compose action services override:
+    @sh {{servers}} compose {{quote(action)}} {{quote(services)}} {{quote(override)}}

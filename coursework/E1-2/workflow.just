@@ -1,9 +1,14 @@
+run_targets := 'cli demo'
+server_targets := ''
+minimum_environment := 'local'
+verifier := 'docker-only'
+
 # Play the quiz and retain state in the course directory.
-run:
+_run-cli:
     PYTHONPATH=quiz_game/src python3 -B main.py
 
 # Add, list and play a quiz, then read its persisted score in a fresh process.
-demo:
+_run-demo:
     #!/bin/sh
     set -eu
     root=$PWD
@@ -18,6 +23,6 @@ demo:
     printf '%s\n' 4 5 | python3 -B "$root/main.py"
 
 # Run the quiz tests and the offline public-origin argument guards.
-check:
+_test-local:
     PYTHONPATH=quiz_game/src python3 -B -m unittest discover -s quiz_game/tests -v
     sh scripts/tests/verify_public_origin_test.sh

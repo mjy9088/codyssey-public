@@ -9,7 +9,7 @@ export default defineConfig({
   workers: 1,
   retries: 0,
   ...(process.env.COURSEWORK_NATIVE_BROWSER === "1"
-    ? { webServer: { command: "just demo", url: baseURL } }
+    ? { webServer: { command: "uv run --locked uvicorn book_catalog.main:app --port 8000", url: baseURL } }
     : {}),
   use: {
     baseURL,

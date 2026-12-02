@@ -23,7 +23,7 @@ export default defineConfig({
   snapshotPathTemplate: "{testDir}/../docs/screenshots/{arg}{ext}",
   updateSnapshots: "none",
   reporter: [["list"], ["json", { outputFile: "artifacts/results.json" }]],
-  ...(native ? { webServer: { command: "just demo", url: baseURL } } : {}),
+  ...(native ? { webServer: { command: "python scripts/serve-native.py", url: baseURL } } : {}),
   use: {
     baseURL,
     browserName: "chromium",

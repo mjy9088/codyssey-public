@@ -4,12 +4,13 @@
 
 ## 실행 방법
 
-From the monorepo root, run `just materialize E1-3` and enter `coursework/E1-3`.
-Standalone submissions already contain the generated tools. From the course root:
+Enter `coursework/E1-3` in the monorepo, or the root of a standalone submission.
+In the monorepo, review and trust the root mise config first.
 
 ```sh
 mise trust
-mise run setup
+mise install
+mise exec -- just bootstrap
 mise exec -- just run
 ```
 
@@ -19,21 +20,19 @@ mise exec -- just run
 
 ```sh
 mise exec -- just test
-mise exec -- just check
-mise exec -- just demo
-mise exec -- just analyze
-mise exec -- just verify-docker
+mise exec -- just run demo
+mise exec -- just run analyze
+mise exec -- just test docker
 ```
 
-`just analyze` runs the bundled JSON analysis; `just demo` runs the 3×3 manual
+`just run analyze` runs the bundled JSON analysis; `just run demo` runs the 3×3 manual
 example. Without Just, run `python3 main.py` or run the unit suite with
 `python3 -m unittest discover -s tests -v`.
 
-`verify-docker` runs the unit suite as an unprivileged user with networking
-disabled and a read-only root filesystem. For a Docker development shell, run
-`sh scripts/coursework.sh shell E1-3` from the monorepo root, or
-`sh .coursework-dev/shell.sh` from a standalone submission. To run just the
-isolated tests without mise or Just, use `sh scripts/verify.sh docker`.
+`test docker` runs the unit suite as an unprivileged user with networking
+disabled and a read-only root filesystem. Use `just shell docker` for a disposable
+development shell. To run isolated tests without mise or Just, use
+`sh scripts/verify.sh docker`.
 
 ## 구현 요약
 

@@ -12,7 +12,7 @@ export default defineConfig({
   reporter: "line",
   outputDir: "/tmp/playwright-results",
   ...(process.env["COURSEWORK_NATIVE_BROWSER"] === "1"
-    ? { webServer: { command: "just demo", url: baseURL } }
+    ? { webServer: { command: "uv run --locked uvicorn book_catalog.main:app --port 8000", url: baseURL } }
     : {}),
   use: {
     baseURL,

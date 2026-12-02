@@ -1,12 +1,19 @@
+run_targets := 'demo diagram'
+server_targets := 'demo'
+minimum_environment := 'local'
+verifier := 'standard'
+
 # Preview the network candidate's static health page at http://127.0.0.1:8000.
-demo:
+_run-demo:
     python -m http.server 8000 --bind "${COURSEWORK_LISTEN:-127.0.0.1}" --directory web
 
 # Validate the infrastructure and run mock-provider tests without Azure credentials.
-check:
+_test-local:
     sh scripts/terraform-local.sh check
     sh verify/test-source-contract.sh .
 
 # Regenerate the architecture diagram using the pinned renderer.
-diagram:
+_run-diagram:
     sh scripts/render-diagram.sh
+
+_server-demo action: (_compose action 'web' 'compose.preview.yaml')

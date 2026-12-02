@@ -8,22 +8,22 @@
 
 ## 시작하기
 
-From the monorepo root, run `just materialize E1-2`, then enter `coursework/E1-2`.
-Standalone submissions already contain the generated tools. From the course root:
+Enter `coursework/E1-2` in the monorepo, or the root of a standalone submission.
+In the monorepo, review and trust the root mise config first.
 
 ```sh
 mise trust
-mise run setup
+mise install
+mise exec -- just bootstrap
 mise exec -- just run
-mise exec -- just demo
-mise exec -- just check
+mise exec -- just run demo
+mise exec -- just test
 ```
 
-`run` saves quiz state in the course directory; `demo` adds, lists and plays a
-quiz, then reads back its persisted score in a disposable directory. `check`
-runs the unit tests and the offline origin-command tests. For a Docker
-development shell, run `sh scripts/coursework.sh shell E1-2` from the monorepo
-root, or `sh .coursework-dev/shell.sh` from a standalone submission.
+`run` saves quiz state in the course directory; `run demo` adds, lists and plays
+a quiz, then reads back its persisted score in a disposable directory. `test`
+runs the unit tests and the offline origin-command tests. Use `just shell docker`
+for a disposable Docker development shell.
 
 ### Python-only fallback
 
@@ -45,7 +45,7 @@ python -m unittest discover -s quiz_game/tests -v
 
 ## Portable verification
 
-Run the complete 35-test suite with `mise exec -- just verify-docker` or, when
+Run the complete 35-test suite with `mise exec -- just test docker` or, when
 the host has no Python or mise, with:
 
 ```sh

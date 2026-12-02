@@ -1,10 +1,15 @@
+run_targets := 'cli demo'
+server_targets := ''
+minimum_environment := 'local'
+verifier := 'standard'
+
 # Run the ledger with arbitrary CLI arguments (default: show command help).
 [positional-arguments]
-ledger *args='--help':
+_run-cli *args='--help':
     python -m budget_app "$@"
 
 # Demonstrate transactions, search, budgets, summaries, and CSV in disposable storage.
-demo:
+_run-demo:
     #!/bin/sh
     set -eu
     scratch=$(mktemp -d)
@@ -25,6 +30,6 @@ demo:
     ledger category remove --name demo-food
 
 # Run the stdlib tests and documented CLI/storage contract.
-check:
+_test-local:
     python -m unittest discover -s tests -v
     sh verify/test-source-contract.sh .

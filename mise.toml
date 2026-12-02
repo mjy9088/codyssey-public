@@ -1,9 +1,21 @@
 [tools]
-node = "24.11.1"
-pnpm = "12.10.1"
-python = "3.13.18"
-shellcheck = "0.11.0"
-uv = "0.13.5"
+just = "1.43.1"
+
+[env]
+_.path = ["{{ config_root }}/coursework-tools/bin"]
 
 [settings]
-python.uv_venv_auto = "create|source"
+all_compile = false
+
+[settings.task]
+# The named course may differ from the caller's directory.
+run_auto_install = false
+
+[tasks."course:setup"]
+description = "Install the selected course's pinned tools and locked dependencies"
+run = "sh scripts/coursework.sh setup"
+
+[tasks.course]
+description = "List or run recipes: mise run course COURSE [RECIPE [ARGS...]]"
+raw_args = true
+run = "sh scripts/coursework.sh run"

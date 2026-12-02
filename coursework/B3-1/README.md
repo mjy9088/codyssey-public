@@ -8,7 +8,8 @@ assignment was enforced, or that a public endpoint was reached.
 
 ## Reproducible local checks
 
-Run from this directory with Docker Engine and Compose:
+`just test` uses the local Terraform tools. Use `just test docker` or
+`just test vm` for the packaged checks below (Docker Engine and Compose).
 
 ```sh
 sh scripts/verify.sh --help

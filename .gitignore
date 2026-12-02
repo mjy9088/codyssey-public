@@ -38,6 +38,7 @@ coverage/
 tmp/
 /core
 /core.[0-9]*
+.coursework-state/
 
 # Materialized coursework tooling (included only in standalone submissions)
 /coursework/*/mise.toml
