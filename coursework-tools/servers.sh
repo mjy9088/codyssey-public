@@ -59,7 +59,7 @@ fi
 trap 'rm -f "$state/next"; rmdir "$state/lock"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-wanted= resume=-
+wanted='' resume=-
 if [ -f "$state/history" ]; then
   { IFS= read -r wanted; IFS= read -r resume; } < "$state/history"
 fi

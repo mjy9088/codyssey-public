@@ -3,7 +3,7 @@ set -eu
 
 root=${INIT_TEST_ROOT:-/src}
 tmp=$(mktemp -d)
-tmp=$(CDPATH= cd -- "$tmp" && pwd -P)
+tmp=$(CDPATH='' cd -- "$tmp" && pwd -P)
 trap 'rm -rf "$tmp"' 0 HUP INT TERM
 fakebin=$tmp/bin
 mkdir -p "$fakebin" "$tmp/home" "$tmp/stage"

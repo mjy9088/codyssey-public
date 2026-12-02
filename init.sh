@@ -14,7 +14,7 @@ case $0 in
   init.sh|*/init.sh)
     if [ -f "$0" ]; then
       case $0 in */*) source_dir=${0%/*} ;; *) source_dir=. ;; esac
-      source_dir=$(CDPATH= cd -- "$source_dir" && pwd -P)
+      source_dir=$(CDPATH='' cd -- "$source_dir" && pwd -P)
       local_init=$source_dir/environment/codyssey-init/init.sh
       if [ -f "$local_init" ]; then
         exec bash "$local_init" "$@"

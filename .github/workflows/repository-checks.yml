@@ -31,6 +31,18 @@ jobs:
           cache: false
           env: false
           add_shims_to_path: false
+      - name: Lint repository tooling and test the pstack installer
+        env:
+          MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
+          MISE_AUTO_INSTALL: 'false'
+        run: |
+          mise -E repo install shellcheck node
+          mise -E repo exec shellcheck -- shellcheck --shell=sh --severity=warning \
+            init.sh scripts/*.sh tests/*.sh coursework-tools/*.sh \
+            coursework-tools/bin/just coursework-tools/guest-init \
+            coursework/B3-1/scripts/aws-emulator.sh coursework/B3-1/scripts/workflow-environment.sh \
+            coursework/B3-1/verify/aws/emulator-session.sh
+          mise -E repo exec node -- node --test tests/pstack-installer.test.mjs
       - name: Check mise-backed coursework Just resolution
         env:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}

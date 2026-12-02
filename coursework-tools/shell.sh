@@ -8,7 +8,7 @@ web=false vm=false vm_action=shell
 case ${1-} in
   --web) web=true; shift ;;
   --vm) vm=true; shift ;;
-  --vm-test) vm=true; vm_action=test; shift ;;
+  --vm-test) vm=true; vm_action='test'; shift ;;
 esac
 case ${1-} in
   --) shift ;;
