@@ -4,6 +4,8 @@ Status: unreviewed. Scope: root tooling, shared coursework tooling, repository C
 
 Source baseline: `2099fdfbcba81ef53a2e04f8098efa62f0dd3c70`. The counts and paths below describe that tree, not the current checkout. Commit `49e13e2229a5fe120eed0db5c74f9ed175d542ca` delegated classroom setup to the pinned setup-c SDK and removed the former in-tree setup SDK and GOST tunnel dashboard. See the [current setup guide](../environment/codyssey-init/README.md) for the supported entry point.
 
+For current coverage work, start with `init.sh` (bootstrap transport), `E/init.sh` (pinned SDK acquisition), and `E/setup.mjs` (Codyssey task registration and delegation). `tests/init-test.sh` covers the root transport offline; the [verification guide](../environment/codyssey-init/docs/verification.md) separates SDK composition, guest orchestration fixtures, and native input checks. None of these paths establishes coverage of the removed SDK or dashboard.
+
 | Tracked paths | Surface or responsibility | Disposition |
 | --- | --- | --- |
 | `init.sh` | File and stdin bootstrap modes, download and status | `repo-bootstrap-entry`, `env-root-init-args`, `env-root-stream-mode` |

@@ -8,6 +8,8 @@ Baseline: `2099fdfbcba81ef53a2e04f8098efa62f0dd3c70`. The scope is the public tr
 
 The environment entries describe that source baseline, not the current installer. See [environment coverage](coverage-env.md) for the current setup boundary and the status of the former SDK and dashboard.
 
+See [remaining work](#remaining-work) for branch integration prerequisites and unresolved priorities for the restored drafts and tests.
+
 In the evidence column, `code; checks` separates implementation from tests. Paths are relative to repository root for Repo, `environment/codyssey-init/` for Setup, Tailnet and VM, and `coursework/<area>/` for course IDs. Review the [bundles](#suggested-review-bundles) for block locations. Approve, revise, or reject each assertion on its own; rows with a question reference exclude the open part of the expectation from their blocks.
 
 ## P0: Security, data loss, and public contracts
@@ -194,7 +196,7 @@ These are outside the managed blocks. Source observations identify where to star
 | Q16 | Lending deployment security | B6-3 seeds demo users at startup, has a demo fallback for CSRF configuration, and does not request a Secure flag on login cookies. `tests/test_csrf.py` covers token integrity, not hosted configuration. FastAPI framework routes and VM proof routes are not an application API contract here. | Is this demo-only, or should hosted mode require a secret, Secure cookies, explicit demo seeding and a reduced route surface? Should member mutation permissions differ? |
 | Q17 | Quiz invalid encoding | `quiz_game/src/quiz_game/storage.py` translates invalid JSON and schema failures, but does not translate invalid UTF-8 during file reads into `InvalidStateError`. | Should invalid UTF-8 take the same backup and recovery path as malformed JSON? |
 | Q18 | Introductory submission and collaboration | B2-2 `verify/check.sh` uses only synthetic Git identities. E1-1 captures browser evidence; E1-2 has tag, Git practice, metadata and rasterization utilities beyond the checked transcript transforms and fake origin probe. | Which public-origin checks, collaboration evidence, and reproducible submission outputs are required rather than incidental artifacts? |
-| Q19 | Matrix numeric boundaries | E1-3 `main.py` checks matrix shape and numeric types, but does not reject non-finite numbers. Tests cover normal scores and a near tie, not the exact tolerance boundary. | Reject non-finite inputs? Should the tie tolerance be inclusive or strict? |
+| Q19 | Matrix numeric boundaries | E1-3 `main.py` checks shape and numeric types but does not reject non-finite numbers. `tests/test_flows.py` exercises the exact tolerance boundary in manual mode. | Reject non-finite inputs? Should the tie tolerance remain strict? L11 |
 
 ## Suggested review bundles
 
@@ -219,3 +221,13 @@ Review one bundle per sitting. Within a bundle, start with its P0 rows in the in
 | Console learning apps and evidence | 9 | `quiz-*` and `npu-*` in [E1 Labs](introductory-labs.md) |
 
 This inventory deliberately does not specify small design details, inactive artifacts, live provider guarantees, or private assignment requirements. The questions above identify meaningful surface left outside blocks. Independent verification and owner decisions remain open.
+
+## Remaining work
+
+The restored drafts and regressions are carried in the `main` line. Integrate them as a group when bringing them to `development`; the incremental tests and evidence updates depend on artifacts already present on `main`. Use the current implementation on the receiving branch to resolve test and document conflicts. Do not revive retired components to satisfy historical assertions.
+
+| Card | Scope to carry forward | Remaining decision or verification |
+| --- | --- | --- |
+| #316 | Workshop read recovery, ledger CSV boundaries, catalog CSRF, lending login/logout and cookie invalidation, quiz save/recovery, and per-pattern NPU overflow. Carry the runtime fix with its test where the branch still exhibits the overflow failure. | Prioritize Firebase ownership (L02), lending expiry and simultaneous returns (L08), and verifier failure reporting (L18) in the [coursework questions](review-inventory-labs.md#open-owner-questions). Browser and guest checks need the applicable emulator, services or guest; do not mark them covered by source inspection. |
+| #271 | Inherited coursework blocks, `labs-*.md`, the [path coverage matrix](coverage-labs.md), and the [coursework review inventory](review-inventory-labs.md). Keep the historical matrix reproducible before adding current-tree coverage. | Rebaseline against the receiving coursework tree, including the standalone workflows and the B3-1 AWS Emulator verifier; review remaining P0 rows and owner choices before changing any draft status. |
+| #270 | [Environment automation](environment-automation.md), [coverage](coverage-env.md), and [review inventory](review-inventory-env.md) as historical drafts. | Specify the current Codyssey bootstrap and guest boundary separately. Retire the old setup SDK, GOST dashboard, and browser extension assertions from any current coverage pass. Review delegated setup-c behavior in its owning repository rather than porting retired code or tests. Native macOS, live guest input, and live Tailnet checks remain separate evidence. |

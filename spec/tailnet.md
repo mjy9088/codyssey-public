@@ -4,6 +4,8 @@
 
 [Review inventory](review-inventory.md)
 
+Unreviewed draft for the [historical source baseline](coverage-env.md). The former in-tree runtime, browser extension, and GOST dashboard are not current Codyssey interfaces. See [current Tailnet guidance](../environment/codyssey-init/README.md#personal-settings-and-tailnet).
+
 <!-- akb-spec:v1:tailnet-authentication -->
 The Tailnet key prompt must disable terminal echo before accepting input and restore the previous terminal state afterward. A failed credential-file write must not publish a partial `.env`; when saved authentication fails, browser authentication or an explicit replacement key must remain available.
 <!-- /akb-spec:v1:tailnet-authentication -->

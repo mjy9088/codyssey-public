@@ -4,6 +4,8 @@
 
 [Review inventory](review-inventory.md)
 
+Unreviewed draft for the [historical source baseline](coverage-env.md). For the supported setup-c entry point, see the [current classroom setup guide](../environment/codyssey-init/README.md).
+
 <!-- akb-spec:v1:setup-optional-choices -->
 Environment bootstrap must evaluate Tailnet setup, managed `j`, and macOS preference changes independently. An explicit `0` or `1` sets the corresponding choice; without an override, Enter or a noninteractive run declines it.
 <!-- /akb-spec:v1:setup-optional-choices -->
