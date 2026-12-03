@@ -21,6 +21,24 @@ class JsonStorageTest(unittest.TestCase):
             with self.assertRaises(StateSaveError):
                 save_state(path, GameState())
 
+    def test_preserves_existing_state_when_save_cannot_stage(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            original = GameState([Quiz("First question", ("A", "B", "C", "D"), 1)])
+            updated = GameState([Quiz("New question", ("A", "B", "C", "D"), 2)])
+            save_state(path, original)
+            original_bytes = path.read_bytes()
+
+            blocked_staging = path.with_suffix(".json.tmp")
+            blocked_staging.mkdir()
+            with self.assertRaises(StateSaveError):
+                save_state(path, updated)
+            self.assertEqual(path.read_bytes(), original_bytes)
+
+            blocked_staging.rmdir()
+            save_state(path, updated)
+            self.assertEqual(load_state(path), updated)
+
     def test_returns_none_when_state_file_is_missing(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "state.json"
