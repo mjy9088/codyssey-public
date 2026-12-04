@@ -2,7 +2,7 @@
 
 # Coursework specification coverage
 
-Source baseline: `2099fdfbcba81ef53a2e04f8098efa62f0dd3c70`. Draft base: `97c1983b8902b469040b75dc319a405192081e3a`. Scope: every tracked path under `coursework/`, including test and verification code. Root tooling, `coursework-tools/`, the workstation installer, Tailnet and macOS tooling are other areas. All assertions are unreviewed. See [labs review inventory](review-inventory-labs.md).
+Source baseline: `2099fdfbcba81ef53a2e04f8098efa62f0dd3c70`. Draft base: `97c1983b8902b469040b75dc319a405192081e3a`. Scope: every tracked path under `coursework/` at the source baseline, including test and verification code. This matrix is not a census of the current checkout. Root tooling, `coursework-tools/`, the workstation installer, Tailnet and macOS tooling are other areas. All assertions are unreviewed. See [labs review inventory](review-inventory-labs.md) for test evidence and open decisions.
 
 ## Tracked path matrix
 
@@ -109,7 +109,7 @@ Each project exposes `demo` and `check` through `workflow.just`; extra public re
 
 ## Coverage reproduction
 
-Run from the repository root. Set `LABS_PATHS=1` to print all classified paths before the totals. The check reads the coverage matrix and the pinned source baseline above, not a hand-maintained second copy of its patterns or the current Git index.
+Run from the repository root. Set `LABS_PATHS=1` to print all classified paths before the totals. The check applies this matrix to the committed source baseline rather than to the current index.
 
 Baseline result: **669 tracked paths**, of which **565** are source, configuration or test/evidence inputs after exclusions. **519** are linked to blocks, **46** are trivial support files, **104** are excluded and **0** are unmapped. A linked path can still contain behavior awaiting an owner decision.
 
@@ -153,10 +153,10 @@ for line in matrix.splitlines():
             ), f"Missing anchor in: {why}"
         rows.append((patterns, kind, why))
 
-baseline = "2099fdfbcba81ef53a2e04f8098efa62f0dd3c70"
-tracked = subprocess.check_output(
-    ["git", "ls-tree", "-r", "-z", "--name-only", baseline, "--", "coursework/"]
-).decode().split("\0")[:-1]
+tracked = subprocess.check_output([
+    "git", "ls-tree", "-rz", "--name-only", "2099fdfbcba81ef53a2e04f8098efa62f0dd3c70",
+    "--", "coursework/",
+]).decode().split("\0")[:-1]
 totals = Counter()
 projects = Counter()
 for path in tracked:

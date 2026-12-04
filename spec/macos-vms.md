@@ -4,6 +4,8 @@
 
 [Review inventory](review-inventory.md)
 
+Unreviewed draft for the [historical source baseline](coverage-env.md). For supported guest paths and prerequisites, see the [current macOS verification guide](../environment/codyssey-init/docs/verification.md).
+
 <!-- akb-spec:v1:vm-tart-source -->
 The Tart verifier must reject mutable remote image references and invalid guest names before VM creation. It may clone a pinned remote image or a local source without modifying an existing VM of the selected name.
 <!-- /akb-spec:v1:vm-tart-source -->

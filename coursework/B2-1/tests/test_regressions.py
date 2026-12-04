@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from collections.abc import Iterator
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
@@ -191,6 +194,30 @@ class CsvRegressionTests(unittest.TestCase):
         self.assertNotIn("Completed", result.stdout)
         self.assertEqual(self.service.store.transactions_path.read_bytes(), original)
 
+    def test_import_keeps_committed_prefix_when_ids_run_out(self) -> None:
+        draft = TransactionDraft("2026-05-01", "expense", "food", "100", "", "")
+        previous = Transaction.create(TransactionId("TX-999998"), draft)
+        self.service.store.replace_transactions(iter((previous,)))
+        source = self.data_dir / "import.csv"
+        source.write_text(
+            "date,type,category,amount,memo,tags\n"
+            "2026-05-02,expense,food,200,committed,\n"
+            "2026-05-03,expense,food,300,rejected,\n",
+            encoding="utf-8",
+        )
+        output, errors = StringIO(), StringIO()
+
+        with redirect_stdout(output), redirect_stderr(errors):
+            status = run(["--data-dir", str(self.data_dir), "import", "--from", str(source)])
+
+        self.assertNotEqual(status, 0)
+        self.assertIn("exhausted", errors.getvalue())
+        self.assertNotIn("Completed", output.getvalue())
+        committed = Transaction.create(
+            TransactionId("TX-999999"), TransactionDraft("2026-05-02", "expense", "food", "200", "committed", "")
+        )
+        self.assertEqual(list(self.service.store.iter_transactions()), [previous, committed])
+
     def test_import_when_row_is_invalid_at_id_limit_still_skips_it(self) -> None:
         draft = TransactionDraft("2026-05-01", "expense", "food", "100", "", "")
         self.service.store.replace_transactions(iter((Transaction.create(TransactionId("TX-999999"), draft),)))
@@ -243,6 +270,28 @@ class CsvRegressionTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "active ledger"):
             self.service.export_csv(target, ExportSelection(month="2026-05"))
         self.assertEqual(target.read_bytes(), original)
+
+    def test_export_when_replacement_fails_keeps_previous_csv_and_allows_retry(self) -> None:
+        self.service.add(TransactionDraft("2026-05-01", "expense", "food", "100", "new entry", ""))
+        target = self.data_dir / "export.csv"
+        original = b"date,type,category,amount,memo,tags\n2026-05-01,expense,food,50,old entry,\n"
+        target.write_bytes(original)
+        selection = ExportSelection(month="2026-05")
+
+        with patch("budget_app.csv_adapter.os.replace", side_effect=PermissionError("synthetic rename failure")):
+            with self.assertRaisesRegex(PermissionError, "synthetic rename failure"):
+                self.service.export_csv(target, selection)
+
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(self.service.export_csv(target, selection), 1)
+        with target.open(encoding="utf-8", newline="") as handle:
+            self.assertEqual(
+                list(csv.reader(handle)),
+                [
+                    ["date", "type", "category", "amount", "memo", "tags"],
+                    ["2026-05-01", "expense", "food", "100", "new entry", ""],
+                ],
+            )
 
 
 class CliBoundaryRegressionTests(unittest.TestCase):

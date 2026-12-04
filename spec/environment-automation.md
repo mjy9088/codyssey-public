@@ -4,7 +4,7 @@
 
 Unreviewed expansion of the repository, setup, Tailnet and macOS VM draft. Existing claims remain in [repository](repository.md), [setup](setup.md), [tailnet](tailnet.md) and [VMs](macos-vms.md). See the [scoped inventory](review-inventory-env.md) for evidence and unresolved questions. A polling count is not a wall-clock guarantee unless the underlying operation is also bounded.
 
-These blocks preserve the contracts proposed for the [historical source baseline](coverage-env.md). They do not promise that the former in-tree setup SDK, Tailnet runtime, or tunnel dashboard is still available, or request that it be restored. See the [current setup guide](../environment/codyssey-init/README.md).
+The blocks below describe the [historical source baseline](coverage-env.md). They are not a promise that the former in-tree setup SDK, Tailnet runtime, or tunnel dashboard is still available.
 
 ## Repository commands and CI
 

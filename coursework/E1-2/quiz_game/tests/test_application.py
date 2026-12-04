@@ -78,6 +78,29 @@ class ApplicationFlowTest(unittest.TestCase):
             self.assertEqual(prior_backup.read_bytes(), b"previous backup")
             self.assertEqual((root / "state.json.broken.1").read_bytes(), b"{malformed JSON")
 
+    def test_backup_rename_failure_stops_startup_without_overwriting_state(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+            damaged = b"{malformed JSON"
+            state_path.write_bytes(damaged)
+            prior_backup = root / "state.json.broken"
+            prior_backup.write_bytes(b"previous backup")
+            output = io.StringIO()
+
+            with (
+                patch.object(application.Path, "cwd", return_value=root),
+                patch.object(Path, "replace", side_effect=PermissionError("synthetic rename failure")),
+                patch("builtins.input", side_effect=AssertionError("startup must not prompt")),
+                patch("sys.stdout", output),
+            ):
+                application.main()
+
+            self.assertIn("손상된 저장 파일을 보존할 수 없습니다.", output.getvalue())
+            self.assertEqual(state_path.read_bytes(), damaged)
+            self.assertEqual(prior_backup.read_bytes(), b"previous backup")
+            self.assertFalse((root / "state.json.broken.1").exists())
+
     def test_current_startup_leaves_invalid_utf8_in_place(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
