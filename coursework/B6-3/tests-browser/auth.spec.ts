@@ -116,7 +116,9 @@ test("rejects a login with an altered form token and accepts a fresh form", asyn
         input.value.slice(signatureStart + 1);
     });
   const posted = page.waitForResponse(
-    (response) => response.request().method() === "POST",
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname === "/login",
   );
   await page.getByRole("button", { name: "Sign in" }).click();
   expect((await posted).status()).toBe(403);
