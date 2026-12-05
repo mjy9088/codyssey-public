@@ -55,7 +55,25 @@ async function main() {
       return command([swift, inputScript, app]);
     },
   };
-  const tasks = [classroom, ...builtinTasks(), ...personal];
+  const tailnetSsh = {
+    id: 'tailnet-ssh', title: 'Enable host SSH on the tailnet (existing access policy)', platforms: ['darwin', 'linux'],
+    async run() {
+      const status = spawnSync('tailscale', ['status', '--json', '--peers=false'], {
+        encoding: 'utf8', timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      if (status.error?.code === 'ENOENT') throw new Error('Install native Tailscale and put its CLI on PATH');
+      if (status.status !== 0) throw new Error('Cannot read native Tailscale status; check that the local daemon is running');
+      let state;
+      try {
+        state = JSON.parse(status.stdout)?.BackendState;
+      } catch {
+        throw new Error('Native Tailscale returned invalid status JSON');
+      }
+      if (state !== 'Running') throw new Error('Connect native Tailscale to the intended tailnet first');
+      return command(['tailscale', 'set', '--ssh']);
+    },
+  };
+  const tasks = [classroom, tailnetSsh, ...builtinTasks(), ...personal];
   const policy = { allowAdmin: false };
   const printPlan = entries => {
     for (const { task, reason } of entries) {

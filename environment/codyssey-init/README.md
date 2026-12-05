@@ -1,6 +1,6 @@
 # Codyssey classroom workstation
 
-Run `sh init.sh` from the root of a reviewed checkout. The checklist starts empty. Use Space to select tasks and Enter to apply them. The only Codyssey task is `classroom-input`, which selects the preinstalled Gureum Hangul 2-set input source. Choose **Allow** if macOS asks. It does not install Gureum. Select `mac-shortcuts` as well if you want Control-Space for input switching.
+Run `sh init.sh` from the root of a reviewed checkout. The checklist starts empty. Use Space to select tasks and Enter to apply them. `classroom-input` selects the preinstalled Gureum Hangul 2-set input source. Choose **Allow** if macOS asks. It does not install Gureum. Select `mac-shortcuts` as well if you want Control-Space for input switching.
 
 ## Requirements
 
@@ -34,6 +34,14 @@ sh init.sh --profile /path/to/profile.json --list
 Profiles can run commands as your user. Interactive runs require confirmation before applying remote profile commands; unattended runs require explicit selections and `--trust-profile`.
 
 For Tailnet login, SOCKS5 browser usage, and additional Tailnet instances, use the `tailnet up|login|browser|down` commands in the pinned setup-c checkout. Its userspace SOCKS proxy is not a system-wide VPN and does not replace the old GOST dashboard or Chrome extension. Existing Codyssey services and user shortcuts are not migrated, stopped, or removed automatically.
+
+### Opt in to host SSH from the tailnet
+
+Select **Enable host SSH on the tailnet** in the checklist, or run `sh init.sh --run tailnet-ssh` from the host's local console. This enables persistent Tailscale SSH on the **host**, not in the Docker Tailnet container. It requires an already connected native Tailscale daemon on Linux or the open-source `tailscale` + `tailscaled` variant on macOS; the macOS Standalone and App Store apps cannot host Tailscale SSH. `tailscale` must be on `PATH`, and the caller must already be allowed to change the daemon's settings. Setup does not invoke `sudo` or log in for you.
+
+Before enabling, make sure the host allows inbound Tailnet traffic (`shields-up` is off). Review the tailnet's network and SSH access rules: allow TCP port 22 and SSH only from the intended peers or identities to a specific non-root local account. Existing rules, including default SSH rules, govern access. Setup does not change those rules, `shields-up`, or OpenSSH settings and does not add a LAN or public SSH listener. Tailscale SSH takes over port 22 on the host's Tailscale IP; enabling it may interrupt an existing SSH connection to that address.
+
+From an authorized peer, use `ssh -T localuser@TAILNET_HOST 'uname -n'` for a command result, or `ssh -T localuser@TAILNET_HOST 'cat'` for streaming stdin and stdout. `TAILNET_HOST` is the host's MagicDNS name or Tailscale IP. See the [two-node verification](docs/verification.md#two-node-tailnet-ssh-check) for stderr, exit status, and access rejection. To disable the feature, run `tailscale set --ssh=false` from the host's local console as a permitted Tailscale operator. Not selecting the task does not change an existing setting.
 
 ## Verification
 

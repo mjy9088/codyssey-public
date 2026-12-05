@@ -4,6 +4,23 @@ From the repository root, run `sh environment/codyssey-init/scripts/check.sh` wi
 
 On a machine that can fetch the pinned setup-c source, `sh init.sh --list` checks real SDK composition without applying tasks. `sh scripts/check-init.sh` separately tests the root transport offline.
 
+## Two-node Tailnet SSH check
+
+Use disposable Tailnet nodes with the [host SSH prerequisites](../README.md#opt-in-to-host-ssh-from-the-tailnet). Before enabling, confirm there is no other SSH service on the destination's Tailscale IP and that the tailnet policy allows the test client to SSH only as the chosen non-root account. Preview with `sh init.sh --list --run tailnet-ssh`, then enable at the destination's local console with `sh init.sh --run tailnet-ssh`. Record `hostname` and `id -un` for the intended destination account.
+
+On the other node, replace `localuser` and `TAILNET_HOST` and run:
+
+```sh
+ssh -T localuser@TAILNET_HOST 'hostname; id -un; printf "stderr-marker\n" >&2; exit 37'
+printf 'exit=%s\n' "$?"
+```
+
+Expect the destination's hostname and account on stdout, `stderr-marker` on stderr, and `exit=37`. Verify the host identity before accepting a new SSH host key. Complete any Tailscale SSH check-mode prompt as required by policy.
+
+To check streaming, run `ssh -T localuser@TAILNET_HOST 'printf "ready\n"; while IFS= read -r line; do printf "received: %s\n" "$line"; done'`. Expect `ready` before typing anything. Type `first` and `second` on separate lines and check that each reply arrives before sending the next line or closing stdin. Press Ctrl-D on an empty line and expect exit 0.
+
+From the same peer, repeat the first command with `-o ControlPath=none` and a different existing destination account that the policy does not allow. Expect an SSH rejection. Then disable Tailscale SSH from the destination's local console with `tailscale set --ssh=false`. Retry as the previously authorized account with `-o ControlPath=none` and verify that the connection no longer works.
+
 ## Terminal typing check
 
 From `environment/codyssey-init` in a disposable macOS desktop with Gureum, Swift, and the [bootstrap prerequisites](../README.md#requirements):
