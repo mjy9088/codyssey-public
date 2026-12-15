@@ -32,7 +32,13 @@ local commit and a course name, then creates a detached temporary worktree. It
 materializes the development files from that revision's templates and tracked
 course content, moves the resulting course tree to the repository root, and
 creates one submission-layout commit. Revisions predating the templates export
-the original course tree. The normal working tree is not reshaped.
+the course without generated development files. The normal working tree is not
+reshaped.
+
+The standalone root `.gitignore` inherits the selected revision's repository-wide
+basename rules (including directory rules such as `node_modules/`). Path-scoped
+monorepo rules such as `/_site/` and `/coursework/*/justfile` are not copied.
+Coursework rules follow the shared rules so that local exceptions still apply.
 
 Record the verified source commit and coursework identifier, then run the script
 through `sh`:

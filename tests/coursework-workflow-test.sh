@@ -27,6 +27,7 @@ _test-local:
     @test "$(cat example.txt)" = tracked-public-input
 EOF
 printf '%s\n' 'tracked-public-input' >"$course/example.txt"
+printf '%s\n' '*.course-only' '!.vscode/' >"$course/.gitignore"
 printf '\n%s\n%s\n' 'root-marker:' '    @echo root-recipe' >>justfile
 printf '%s\n' '[tools]' 'python = "3.13.18"' >"$course/.mise.toml"
 mkdir "$course/nested"
@@ -75,7 +76,8 @@ if grep -q '^!local.txt$' "$tmp/context"; then exit 1; fi
 # A dirty checkout or newer template must not affect an explicitly selected revision.
 printf '%s\n' 'newer-template' >>coursework-tools/recipes.just
 printf '%s\n' 'newer-public-input' >"$course/example.txt"
-git add coursework-tools "$course/example.txt"
+printf '\n%s\n' '*.newer-only' >>.gitignore
+git add coursework-tools "$course/example.txt" .gitignore
 git commit -qm newer
 head=$(git rev-parse HEAD)
 if command -v just >/dev/null 2>&1; then
@@ -101,5 +103,21 @@ test ! -e local.txt
 test ! -e scripts/coursework.sh
 if grep -q 'newer-template' .coursework-dev/recipes.just; then exit 1; fi
 cmp "$tmp/context" .coursework-dev/Dockerfile.dockerignore
+
+# A fresh repository must get the selected revision's ignore policy from the export alone.
+git init -q --template=
+for path in .env nested/.env.local nested/key.pem nested/node_modules/pkg nested/example.course-only; do
+  if ! git -c core.excludesFile=/dev/null check-ignore -q -- "$path"; then
+    printf 'Expected standalone .gitignore to ignore %s\n' "$path" >&2
+    exit 1
+  fi
+done
+for path in .env.example nested/.vscode/settings.json core _site/index.html .coursework-dev/extra.txt demo.newer-only; do
+  if git -c core.excludesFile=/dev/null check-ignore -q -- "$path"; then
+    printf 'Expected standalone .gitignore to leave %s visible\n' "$path" >&2
+    exit 1
+  fi
+done
+
 if command -v just >/dev/null 2>&1; then test "$(just run)" = tracked-public-input; fi
 printf '%s\n' 'Coursework materialization and standalone submission checks passed.'
