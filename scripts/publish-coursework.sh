@@ -103,11 +103,42 @@ if [ -f "$worktree/scripts/coursework.sh" ]; then
     "$worktree/$subtree/.coursework-dev" "$generated/"
 fi
 
+# Only basename rules apply at every depth; path-scoped rules are not portable.
+shared_ignore=$stage/shared-ignore
+if [ -f "$worktree/.gitignore" ] && [ ! -L "$worktree/.gitignore" ]; then
+  awk '
+    {
+      pattern = $0
+      sub(/ *\r?$/, "", pattern)
+      sub(/\/$/, "", pattern)
+      if (pattern != "" && pattern !~ /^#/ && pattern !~ /\//) print
+    }
+  ' "$worktree/.gitignore" >"$shared_ignore"
+fi
+
 # Keep the committed tree intact instead of re-adding files through ignore rules and filters.
 git -C "$worktree" read-tree --reset -u "$source_commit:$subtree"
 if [ -d "$generated" ]; then
   mv "$generated/mise.toml" "$generated/justfile" "$generated/.coursework-dev" "$worktree/"
   git -C "$worktree" add -f -- mise.toml justfile .coursework-dev
+fi
+if [ -s "$shared_ignore" ]; then
+  course_ignore=$worktree/.gitignore
+  if [ -L "$course_ignore" ] || { [ -e "$course_ignore" ] && [ ! -f "$course_ignore" ]; }; then
+    printf 'Not a regular coursework input: .gitignore\n' >&2
+    exit 1
+  fi
+  {
+    printf '%s\n' '# Shared ignore rules from the source repository'
+    cat "$shared_ignore"
+    # Coursework rules come last so they can override shared rules.
+    if [ -f "$course_ignore" ]; then
+      printf '\n%s\n' '# Coursework-specific ignore rules'
+      cat "$course_ignore"
+    fi
+  } >"$stage/standalone-ignore"
+  mv "$stage/standalone-ignore" "$course_ignore"
+  git -C "$worktree" add -f -- .gitignore
 fi
 git -C "$worktree" commit --quiet \
   -m "chore(submission): publish $project at repository root"
