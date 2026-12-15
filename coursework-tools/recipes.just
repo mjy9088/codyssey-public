@@ -8,7 +8,7 @@ servers := quote(COURSEWORK_DEV_TOOLS + '/servers.sh')
 # List the available coursework workflows.
 [default]
 default:
-    @sh {{workflow}} list {{quote(run_targets)}} {{quote(server_targets)}}
+    @sh {{workflow}} list {{quote(run_targets)}} {{quote(server_targets)}} {{quote(default_profile)}}
 
 # Install locked dependencies after the runtime tools are available.
 bootstrap:
@@ -61,18 +61,18 @@ stop target='all':
 restart target='auto':
     @sh {{servers}} lifecycle restart {{quote(target)}} {{quote(server_targets)}}
 
-# Run a foreground application or example (see `just` for targets).
+# Run an application or example in the foreground (all runs targets in order).
 [positional-arguments]
 run target='' *args:
     @sh {{workflow}} run {{quote(run_targets)}} "$@"
 
 # Open a shell in the selected environment, without running checks.
-shell environment='auto' profile='default':
-    @sh {{workflow}} environment shell {{quote(environment)}} {{quote(profile)}} {{minimum_environment}} {{verifier}}
+shell environment='local' profile=default_profile:
+    @sh {{workflow}} environment shell {{quote(environment)}} {{quote(profile)}} {{quote(default_profile)}} {{quote(verifier)}}
 
-# Verify in auto, local, docker, or vm (default: auto).
-test environment='auto' profile='default':
-    @sh {{workflow}} environment test {{quote(environment)}} {{quote(profile)}} {{minimum_environment}} {{verifier}}
+# Run verification in local (default), docker, or vm without opening a shell.
+test environment='local' profile=default_profile:
+    @sh {{workflow}} environment test {{quote(environment)}} {{quote(profile)}} {{quote(default_profile)}} {{quote(verifier)}}
 
 _compose action services override:
     @sh {{servers}} compose {{quote(action)}} {{quote(services)}} {{quote(override)}}

@@ -1,6 +1,6 @@
 run_targets := 'demo'
 server_targets := ''
-minimum_environment := if os() == 'linux' { 'local' } else { 'docker' }
+default_profile := 'default'
 verifier := 'docker-only'
 
 # Exercise file operations and Unix permissions without Docker.

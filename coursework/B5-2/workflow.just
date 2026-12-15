@@ -1,6 +1,6 @@
 run_targets := 'repl demo'
 server_targets := ''
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'standard'
 
 # Open the Mini Git REPL.

@@ -1,6 +1,6 @@
 run_targets := 'cli analyze demo'
 server_targets := ''
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'docker-only'
 
 # Start the interactive mode selector.

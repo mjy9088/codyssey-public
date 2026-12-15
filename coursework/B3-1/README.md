@@ -6,13 +6,13 @@ generated from its SVG source by `sh scripts/render-diagram.sh`; it is a design 
 execution capture. Nothing here is evidence that Azure resources were created, that an NSG or RBAC
 assignment was enforced, or that a public endpoint was reached.
 
-## AWS Emulator lab (default)
+## AWS Emulator lab
 
 Run from this directory with Docker Engine and the coursework Just tooling:
 
 ```sh
-just test                       # also: just test docker aws
-just shell                      # also: just shell docker aws
+just test docker aws
+just shell docker aws
 ```
 
 Without Just, use `sh scripts/aws-emulator.sh test` or `sh scripts/aws-emulator.sh shell`.
@@ -31,12 +31,13 @@ inside it and `exit` to tear the deployment down.
 
 The AWS profile requires Docker. It checks the emulated control plane, not real AWS: it does not
 boot the instance or prove SSH, HTTP reachability, security-group enforcement, or IAM behavior.
-For local HTTP and the existing Azure Terraform/RBAC checks, use the `azure` profile.
+The default `azure` profile covers local HTTP and the Azure Terraform/RBAC checks instead.
 
 ## Azure Terraform and HTTP checks
 
-`just test auto azure` uses the local Terraform tools. Use `just test docker azure` or
-`just test vm azure` for the packaged checks below (Docker Engine and Compose).
+`just test` (equivalent to `just test local azure`) uses the local Terraform tools. Use
+`just test docker` or `just test vm` for the packaged checks below (Docker Engine and
+Compose). Without Just, call the standalone verifier directly:
 
 ```sh
 sh scripts/verify.sh --help

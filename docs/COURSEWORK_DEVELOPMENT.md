@@ -33,7 +33,10 @@ at the monorepo root after reviewing `mise.repo.toml`.
 
 - `just bootstrap` installs locked local dependencies after mise installs the runtimes.
 - `just run [target]` runs an app or learning scenario in the foreground. Run `just`
-  to see the course's targets in default order. Use `just run cli --help` to pass flags.
+  to see the course's targets. The first target is the default (the demo when it is
+  the only target). `just run all` runs them in order, waiting for each to exit and
+  stopping at the first failure. Pass application arguments to a single target,
+  for example `just run cli --help`.
 - `just start [target]`, `just stop [target]`, and `just restart [target]` manage only
   their own background Compose groups. `stop` defaults to `all`; `start` and
   `restart` default to `auto`. `start auto` restores the targets saved by the last
@@ -44,9 +47,10 @@ at the monorepo root after reviewing `mise.repo.toml`.
   history. `stop` and `restart` discard those groups' demo data.
 - `just shell [environment] [profile]` opens a shell without running verification.
   `just test [environment] [profile]` runs checks without leaving a shell running.
-  `auto` selects the minimum supported environment; explicit choices are `local`,
-  `docker`, and `vm`. The default profile is `default`. The isolated workflows do
-  not start private targets or deploy real cloud resources.
+  Both default to `local`; choose `docker` or `vm` explicitly for isolation or
+  when the lab requires Linux tools unavailable on the host. Shell profiles select
+  a working environment; test profiles select what is verified. The isolated
+  workflows do not start private targets or deploy real cloud resources.
 
 ## Host requirements
 
@@ -99,7 +103,7 @@ shell. Courses without a packaged VM verifier run their local suite in the guest
 | B1-2 | Foreground Compose planner plus emulators | `start demo` detaches the same preview (port 8088) |
 | B2-1 | Ledger CRUD, search, budgets and CSV | `run cli` (default), accepts ledger arguments |
 | B2-2 | Synthetic Git conflicts, amend, reset, revert and stash | |
-| B3-1 | Static health page on port 8000 | `test` and `shell` default to AWS Emulator in Docker; `azure` selects the Terraform/HTTP workflow |
+| B3-1 | Static health page on port 8000 | `azure` is the default profile; `test docker aws` and `shell docker aws` select the AWS Emulator |
 | B3-2 | Commit and PR drafts from a synthetic repository | |
 | B4-1 | Monitoring, warnings and rotation on Linux | `test vm` exercises synthetic Linux controls |
 | B4-2 | Bounded memory, CPU and thread scenarios on Linux | `test vm` exercises synthetic Linux controls |
@@ -120,6 +124,10 @@ nonzero result. The preview does not claim owner isolation.
 
 Edit `coursework-tools/recipes.just` for shared recipes, `coursework/COURSE/workflow.just`
 for course-specific recipes, and the course's `.mise.toml` for runtime overrides.
+The first entry in `run_targets` is the foreground default; `server_targets` lists
+the independently managed background groups. `default_profile` selects the standard
+shell and test workflow. A course can handle additional profiles in
+`scripts/workflow-environment.sh`, which receives the operation, environment, and profile.
 The wrapper imports the shared and course-specific recipes. Submission preparation
 copies a common Just entrypoint with equivalent imports, plus its supporting files,
 from the selected Git revision. A monorepo Docker dev shell uses tracked current files

@@ -1,6 +1,6 @@
 run_targets := 'demo diagram'
 server_targets := 'demo'
-minimum_environment := 'docker'
+default_profile := 'azure'
 verifier := 'standard'
 
 # Preview the network candidate's static health page at http://127.0.0.1:8000.

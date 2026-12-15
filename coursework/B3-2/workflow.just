@@ -1,6 +1,6 @@
 run_targets := 'demo'
 server_targets := ''
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'standard'
 
 # Show commit and PR drafts from a synthetic repository; no API or existing diff.

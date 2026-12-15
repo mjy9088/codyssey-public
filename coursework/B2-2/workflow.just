@@ -1,6 +1,6 @@
 run_targets := 'demo'
 server_targets := ''
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'standard'
 
 # Simulate Git conflicts, amend, reset, revert and stash in a disposable repository.

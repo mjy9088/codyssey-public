@@ -1,6 +1,6 @@
 run_targets := 'demo'
 server_targets := ''
-minimum_environment := if os() == 'linux' { 'local' } else { 'docker' }
+default_profile := 'default'
 verifier := 'synthetic'
 
 # Observe bounded synthetic memory, CPU, and thread scenarios; Linux only.

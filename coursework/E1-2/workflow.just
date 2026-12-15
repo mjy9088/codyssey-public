@@ -1,6 +1,6 @@
 run_targets := 'cli demo'
 server_targets := ''
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'docker-only'
 
 # Play the quiz and retain state in the course directory.

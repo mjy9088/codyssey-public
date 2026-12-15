@@ -1,6 +1,6 @@
 run_targets := 'demo'
 server_targets := 'demo'
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'standard'
 
 # Browse, sign in, manage books, borrow and return at http://127.0.0.1:8000.
