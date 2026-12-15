@@ -17,12 +17,16 @@ cd "$tmp/repo"
 git init -q
 course=coursework/B2-1
 cat >"$course/workflow.just" <<'EOF'
-run_targets := 'demo'
+run_targets := 'demo cli'
 server_targets := ''
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'standard'
 _run-demo:
     @cat example.txt
+    @test "${FAIL_DEMO:-0}" = 0
+[positional-arguments]
+_run-cli *args:
+    @printf 'cli <%s>\n' "$@"
 _test-local:
     @test "$(cat example.txt)" = tracked-public-input
 EOF
@@ -31,11 +35,40 @@ printf '\n%s\n%s\n' 'root-marker:' '    @echo root-recipe' >>justfile
 printf '%s\n' '[tools]' 'python = "3.13.18"' >"$course/.mise.toml"
 mkdir "$course/nested"
 printf '%s\n' 'nested-public-input' >"$course/nested/example.txt"
+cat >"$tmp/local-shell" <<'EOF'
+#!/bin/sh
+test "$#" -eq 1 && test "$1" = -i || exit 2
+cat example.txt
+EOF
+chmod +x "$tmp/local-shell"
 if command -v just >/dev/null 2>&1; then
   (cd "$course/nested"; test "$(../../../coursework-tools/bin/just run)" = tracked-public-input)
   test "$(coursework-tools/bin/just root-marker)" = root-recipe
   (cd "$course"; test "$(../../coursework-tools/bin/just --justfile ../../justfile root-marker)" = root-recipe)
   (cd "$course"; ../../coursework-tools/bin/just test)
+  (
+    cd "$course"
+    just_course() { ../../coursework-tools/bin/just "$@"; }
+    test "$(SHELL="$tmp/local-shell" just_course shell)" = tracked-public-input
+    printf 'tracked-public-input\ncli <>\n' >"$tmp/expected"
+    just_course run all >"$tmp/output"
+    cmp "$tmp/expected" "$tmp/output"
+    test "$(just_course run cli 'two words' --flag)" = "$(printf 'cli <two words>\ncli <--flag>')"
+    if FAIL_DEMO=1 just_course run all >"$tmp/output"; then exit 1; fi
+    test "$(cat "$tmp/output")" = tracked-public-input
+    for command in shell test; do
+      status=0
+      SHELL="$tmp/local-shell" just_course "$command" auto || status=$?
+      test "$status" -eq 2
+    done
+    status=0
+    just_course run all unexpected || status=$?
+    test "$status" -eq 2
+    status=0
+    just_course run auto || status=$?
+    test "$status" -eq 2
+    test ! -e .coursework-state
+  )
   test ! -e "$course/justfile"
   test ! -e "$course/mise.toml"
   test ! -e "$course/.coursework-dev"

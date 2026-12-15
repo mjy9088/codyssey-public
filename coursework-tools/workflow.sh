@@ -1,4 +1,4 @@
-set -eu
+set -efu
 
 just_recipe() {
   exec "$COURSEWORK_JUST" --justfile "$COURSEWORK_JUSTFILE" --working-directory "$PWD" -- "$@"
@@ -8,29 +8,36 @@ usage_error() { printf '%s\n' "$*" >&2; exit 2; }
 case $1 in
   list)
     "$COURSEWORK_JUST" --justfile "$COURSEWORK_JUSTFILE" --working-directory "$PWD" --list
-    printf '\nRun targets (first is the default): %s\nServer groups: %s\n' "$2" "${3:-none}"
+    printf '\nRun targets: %s (default: %s; or all)\nServer groups: %s\nDefault shell/test profile: %s\n' \
+      "$2" "${2%% *}" "${3:-none}" "$4"
     ;;
   run)
     targets=$2
     target=${3:-${targets%% *}}
     shift 2
     if [ "$#" -gt 0 ]; then shift; fi
+    if [ "$target" = all ]; then
+      [ "$#" -eq 0 ] || usage_error 'Pass application arguments to a single run target, not all.'
+      for option in $targets; do (just_recipe "_run-$option"); done
+      exit
+    fi
     for option in $targets; do
       if [ "$target" = "$option" ]; then just_recipe "_run-$target" "$@"; fi
     done
     usage_error "Unknown run target: $target (available: $targets)"
     ;;
   environment)
-    operation=$2 environment=$3 profile=$4 minimum=$5 verifier=$6
+    operation=$2 environment=$3 profile=$4 default_profile=$5 verifier=$6
     case $environment in
-      auto|local|docker|vm) ;;
-      *) usage_error "Unknown environment: $environment (use auto, local, docker, or vm)" ;;
+      local|docker|vm) ;;
+      *) usage_error "Unknown environment: $environment (use local, docker, or vm)" ;;
     esac
-    if [ -f scripts/workflow-environment.sh ]; then
-      exec sh scripts/workflow-environment.sh "$operation" "$environment" "$profile"
+    if [ "$profile" != "$default_profile" ]; then
+      if [ -f scripts/workflow-environment.sh ]; then
+        exec sh scripts/workflow-environment.sh "$operation" "$environment" "$profile"
+      fi
+      usage_error "Unknown profile: $profile (available: $default_profile)"
     fi
-    if [ "$environment" = auto ]; then environment=$minimum; fi
-    [ "$profile" = default ] || usage_error "Unknown profile: $profile (available: default)"
     case $operation:$environment in
       shell:local) exec "${SHELL:-/bin/sh}" -i ;;
       shell:docker) exec sh "$COURSEWORK_DEV_TOOLS/shell.sh" ;;

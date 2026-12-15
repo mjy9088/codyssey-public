@@ -1,6 +1,6 @@
 run_targets := 'cli demo'
 server_targets := ''
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'standard'
 
 # Run the ledger with arbitrary CLI arguments (default: show command help).

@@ -186,7 +186,7 @@ jobs:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
           MISE_AUTO_INSTALL: 'false'
         run: |
-          mise run course B3-1 test
+          mise run course B3-1 test docker aws
           status=0
           output=$(printf '%s\n' 'network-lab verify && exit 23' 'exit 1' | mise run course B3-1 shell docker aws) || status=$?
           printf '%s\n' "$output"

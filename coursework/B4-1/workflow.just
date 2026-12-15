@@ -1,6 +1,6 @@
 run_targets := 'demo'
 server_targets := ''
-minimum_environment := if os() == 'linux' { 'local' } else { 'docker' }
+default_profile := 'default'
 verifier := 'synthetic'
 
 # Monitor and report on a synthetic process; Linux only, never the supplied target.

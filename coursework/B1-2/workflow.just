@@ -1,6 +1,6 @@
 run_targets := 'demo'
 server_targets := 'demo'
-minimum_environment := 'local'
+default_profile := 'default'
 verifier := 'standard'
 
 # Run the interactive planner and its emulators in the foreground.
