@@ -3,6 +3,8 @@
 !src/**
 !tests/
 !tests/**
+!scripts/
+!scripts/submission.mjs
 !verify/
 !verify/**
 **/.git

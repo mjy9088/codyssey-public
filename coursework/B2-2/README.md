@@ -14,6 +14,10 @@ temporary and contains only synthetic data. No command targets this repository's
 handles Unicode code points. These are initial shared-work examples, not attributed team contributions.
 See `docs/CONTRIBUTING.md`, `docs/conflict-resolution.md`, and `docs/troubleshooting-log.md`.
 
+For a real team, [SUBMISSION.md](SUBMISSION.md) describes the B2-2 role trailers, coordinator,
+participant rebase and PR commands, and reproducible submission index. The Docker and guest checks
+use only disposable repositories and local loopback; they do not authenticate to GitHub.
+
 The evaluation explicitly requires collaboration records and a submission index. These files
 therefore explain the required handoff, but contain no invented people, PR URLs or completed-review
 claims. Normally do not commit run transcripts or reports: use ignored/CI artifacts and rerunnable

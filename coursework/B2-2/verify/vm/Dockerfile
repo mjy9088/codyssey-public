@@ -12,6 +12,7 @@ RUN curl -fSL --proto '=https' -o root.tar.gz https://dl-cdn.alpinelinux.org/alp
        --repositories-file /etc/apk/repositories add --no-cache 'git~2' 'bash~5' 'nodejs~22'
 COPY src/ /work/root/app/src/
 COPY tests/ /work/root/app/tests/
+COPY scripts/submission.mjs /work/root/app/scripts/submission.mjs
 COPY verify/check.sh /work/root/app/verify/check.sh
 COPY verify/vm/guest-init /work/root/init
 RUN chmod 0755 root/init && find root -exec touch -h -d '@0' {} + \

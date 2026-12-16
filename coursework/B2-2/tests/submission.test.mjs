@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { execFile as execFileCallback, execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { rolesFor } from '../src/submission-plan.mjs';
+
+const execFile = promisify(execFileCallback);
+const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
+
+test('delegation keeps all four role slots assigned exactly once', () => {
+  assert.deepEqual(rolesFor(3, 2), [2, 4]);
+  assert.deepEqual(rolesFor(3, 3), [3, 5]);
+  assert.deepEqual(rolesFor(4, 2), [2, 5]);
+  assert.deepEqual(rolesFor(4, 3), [3]);
+  assert.deepEqual(rolesFor(4, 4), [4]);
+  for (const size of [3, 4, 5]) {
+    const slots = Array.from({ length: size }, (_, index) => rolesFor(size, index + 1));
+    assert.deepEqual(slots.flat().sort(), [2, 3, 4, 5]);
+    assert.deepEqual(slots[0], []);
+  }
+  assert.throws(() => rolesFor(3, 4), /participant/);
+  assert.throws(() => rolesFor(2, 2), /team size/);
+});
+
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'b2-2-submission-'));
+  const env = {
+    PATH: process.env.PATH,
+    HOME: dir,
+    GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_AUTHOR_NAME: 'Fixture author',
+    GIT_AUTHOR_EMAIL: 'author@example.invalid',
+    GIT_COMMITTER_NAME: 'Fixture participant',
+    GIT_COMMITTER_EMAIL: 'participant@example.invalid',
+    GIT_AUTHOR_DATE: '2026-01-01T00:00:00+0000',
+    GIT_COMMITTER_DATE: '2026-01-01T00:00:00+0000',
+  };
+  const git = (...args) => execFileSync('git', args, { cwd: dir, env, encoding: 'utf8' }).trim();
+  const run = (...args) => execFile(process.execPath, [cli, ...args], { cwd: dir, env });
+  function commit(file, content, subject, trailer) {
+    writeFileSync(join(dir, file), `${content}\n`);
+    git('add', file);
+    git('commit', '-m', subject, ...(trailer ? ['-m', trailer] : []));
+    return git('rev-parse', 'HEAD');
+  }
+  git('init', '-b', 'main');
+  writeFileSync(join(dir, '.git', 'info', 'exclude'), '/state.json\n');
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return { dir, env, git, run, commit };
+}
+
+const settings = ['--state', 'state.json', '--repo', 'example/fixture', '--team-size', '3'];
+
+async function server(t, { dir, env }) {
+  const processHandle = spawn(process.execPath, [cli, 'serve', '--state', 'state.json', '--port', '0'], {
+    cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const exited = once(processHandle, 'exit');
+  const lines = createInterface({ input: processHandle.stdout });
+  t.after(async () => {
+    processHandle.kill();
+    await exited;
+  });
+  return Promise.race([
+    once(lines, 'line').then(([url]) => url),
+    exited.then(() => { throw new Error('coordinator stopped before listening'); }),
+  ]);
+}
+
+test('selective rebase, authenticated progress, and deterministic submission', { timeout: 30_000 }, async (t) => {
+  const f = fixture(t);
+  const { dir, env, git, run, commit } = f;
+  const base = commit('base.txt', 'base', 'Start team repository');
+  git('switch', '-c', 'plan');
+  const role2 = commit('two.txt', 'two', 'Slot two', 'B2-2-Role: 2');
+  commit('three.txt', 'three', 'Slot three', 'B2-2-Role: 3');
+  commit('untagged.txt', 'untagged', 'Unassigned note');
+  const role4 = commit('four.txt', 'four', 'Slot four', 'B2-2-Role: 4');
+  git('switch', 'main');
+  const updated = commit('upstream.txt', 'upstream', 'Advance target');
+  await run('init', ...settings, '--base', base, '--plan', 'plan');
+  const url = await server(t, f);
+  const client = ['--server', url];
+  await assert.rejects(run('status', ...client), /B2_2_TOKEN/);
+  const { tokens } = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
+  env.B2_2_TOKEN = tokens[3];
+  await assert.rejects(run('prepare', ...client, '--participant', '2', '--onto', 'main'), /403/);
+  assert.equal(git('branch', '--list', 'feature/b2-2/participant-2'), '');
+  await assert.rejects(run('pr', ...client, '--title', 'Test preflight', '--body', 'No branch'), /prepare and record/);
+  env.B2_2_TOKEN = tokens[2];
+  writeFileSync(join(dir, 'dirty.txt'), 'dirty');
+  await assert.rejects(run('prepare', ...client, '--participant', '2', '--onto', 'main'), /clean/);
+  rmSync(join(dir, 'dirty.txt'));
+  const { stdout } = await run('prepare', ...client, '--participant', '2', '--onto', 'main');
+  assert.match(stdout, /feature\/b2-2\/participant-2/);
+  const head = git('rev-parse', 'HEAD');
+  assert.equal(git('rev-parse', 'HEAD~2'), updated);
+  assert.equal(git('log', '--format=%s', `${updated}..HEAD`), 'Slot four\nSlot two');
+  assert.equal(git('ls-tree', '--name-only', 'HEAD'), 'base.txt\nfour.txt\ntwo.txt\nupstream.txt');
+  assert.equal(git('show', '-s', '--format=%an|%cn', head), 'Fixture author|Fixture participant');
+  assert.notEqual(head, role4);
+  assert.equal(git('rev-parse', 'plan'), role4);
+  assert.equal(git('rev-parse', 'main'), updated);
+  const snapshot = JSON.parse((await run('status', ...client)).stdout);
+  assert.equal(snapshot.progress[2].head, head);
+  assert.deepEqual(snapshot.plan.commits.filter(({ role }) => [2, 4].includes(role)).map(({ oid }) => oid), [role2, role4]);
+  assert.ok(!JSON.stringify(snapshot).includes(tokens[2]));
+  assert.equal(git('remote'), '');
+
+  const repo = 'https://github.com/example/fixture';
+  const review = `${repo}/pull/9#pullrequestreview-12`;
+  await assert.rejects(run('record', ...client, '--head', 'HEAD', '--issue', `${repo}/issues/1`,
+    '--pr', 'https://github.com/example/wrong/pull/2', '--review', review), /same GitHub repository/);
+  const record = (account, n) => run('record', ...client, '--head', head, '--account', account,
+    '--issue', `${repo}/issues/${n}`, '--pr', `${repo}/pull/${n}`, '--review', review);
+  await record('fixture-two', 2);
+  const render = (...args) => run('export', '--state', 'state.json', '--history', head, ...args);
+  const first = (await render()).stdout;
+  assert.match(first, /Draft/);
+  assert.match(first, /https:\/\/github\.com\/example\/fixture\/pull\/2/);
+  assert.match(first, /Slot four/);
+  assert.equal((await render()).stdout, first);
+  assert.ok(!first.includes(tokens[2]));
+  env.B2_2_TOKEN = tokens[1];
+  await record('fixture-one', 1);
+  env.B2_2_TOKEN = tokens[3];
+  await record('fixture-three', 3);
+  const { stdout: complete } = await render('--conflict', `${repo}/blob/${head}/conflicts.md`,
+    '--troubleshooting', `${repo}/pull/3#issuecomment-124`);
+  assert.doesNotMatch(complete, /Draft/);
+  assert.match(complete, /GitHub account: @fixture-three/);
+});
+
+test('invalid trailers fail before state creation; conflicts never record success', { timeout: 30_000 }, async (t) => {
+  const f = fixture(t);
+  const { dir, env, git, run, commit } = f;
+  const base = commit('shared.txt', 'base', 'Start');
+  git('switch', '-c', 'bad');
+  commit('shared.txt', 'invalid', 'Bad trailer', 'B2-2-Role: 1');
+  await assert.rejects(run('init', ...settings, '--base', base, '--plan', 'bad'), /one B2-2-Role trailer/);
+  commit('shared.txt', 'empty', 'Empty trailer', 'B2-2-Role:');
+  await assert.rejects(run('init', ...settings, '--base', 'bad^', '--plan', 'bad'), /one B2-2-Role trailer/);
+  git('switch', '-c', 'plan', base);
+  commit('shared.txt', 'role two', 'Change shared file', 'B2-2-Role: 2');
+  git('switch', 'main');
+  commit('shared.txt', 'target', 'Conflicting upstream change');
+  await run('init', ...settings, '--base', base, '--plan', 'plan');
+  const url = await server(t, f);
+  env.B2_2_TOKEN = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')).tokens[2];
+  await assert.rejects(run('prepare', '--server', url, '--participant', '2', '--onto', 'main'), /git rebase --continue/);
+  assert.ok(git('ls-files', '-u'));
+  const snapshot = JSON.parse((await run('status', '--server', url)).stdout);
+  assert.deepEqual(snapshot.progress, {});
+  git('rebase', '--abort');
+  assert.equal(git('ls-files', '-u'), '');
+});

@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
-node --test "$root/tests/text-utils.test.mjs"
+node --test "$root"/tests/*.test.mjs
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 export GIT_AUTHOR_NAME='Synthetic fixture' GIT_COMMITTER_NAME='Synthetic fixture'

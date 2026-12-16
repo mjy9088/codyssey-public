@@ -3,6 +3,7 @@ RUN apk add --no-cache 'git~2' 'bash~5' 'nodejs~22'
 WORKDIR /app
 COPY src/ src/
 COPY tests/ tests/
+COPY scripts/submission.mjs scripts/submission.mjs
 COPY verify/check.sh verify/check.sh
 RUN chmod -R a+rX /app
 USER 1000:1000
