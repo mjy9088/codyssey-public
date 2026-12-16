@@ -19,6 +19,7 @@ This index covers the repository, shared coursework tools, every standalone cour
 | [coursework/B6-1](coursework/B6-1) | [results](coursework/B6-1/results), [scripts](coursework/B6-1/scripts), [sql](coursework/B6-1/sql), [verify](coursework/B6-1/verify) |
 | [coursework/B6-2](coursework/B6-2) | [scripts](coursework/B6-2/scripts), [src](coursework/B6-2/src), [tests](coursework/B6-2/tests), [tests-browser](coursework/B6-2/tests-browser), [verify](coursework/B6-2/verify) |
 | [coursework/B6-3](coursework/B6-3) | [scripts](coursework/B6-3/scripts), [src](coursework/B6-3/src), [tests](coursework/B6-3/tests), [tests-browser](coursework/B6-3/tests-browser), [verify](coursework/B6-3/verify) |
+| [coursework/B7-1](coursework/B7-1) | [study_desk](coursework/B7-1/study_desk), [tests](coursework/B7-1/tests) |
 | [coursework/E1-1](coursework/E1-1) | [app](coursework/E1-1/app), [docs](coursework/E1-1/docs), [scripts](coursework/E1-1/scripts), [tests](coursework/E1-1/tests) |
 | [coursework/E1-2](coursework/E1-2) | [docs](coursework/E1-2/docs), [quiz_game](coursework/E1-2/quiz_game), [scripts](coursework/E1-2/scripts) |
 | [coursework/E1-3](coursework/E1-3) | [scripts](coursework/E1-3/scripts), [tests](coursework/E1-3/tests), [verify](coursework/E1-3/verify) |

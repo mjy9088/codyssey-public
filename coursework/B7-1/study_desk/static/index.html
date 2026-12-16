@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Study Desk</title>
+    <link rel="stylesheet" href="/static/site.css">
+    <script src="/static/site.js" defer></script>
+  </head>
+  <body>
+    <main>
+      <h1>Study Desk</h1>
+      <p>Plan a study session, then refine it with a follow-up question.</p>
+      <p id="status" role="status"></p>
+      <section id="guest" hidden aria-labelledby="guest-title">
+        <h2 id="guest-title">Your account</h2>
+        <form id="account" method="post">
+          <label for="username">Username</label>
+          <input id="username" name="username" autocomplete="username" required minlength="3"
+            maxlength="32" pattern="[a-zA-Z0-9_]+" aria-describedby="account-hint">
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password"
+            required minlength="12" maxlength="128" aria-describedby="account-hint">
+          <p id="account-hint">Use 3–32 letters, digits, or underscores and a password of 12–128 characters.</p>
+          <div class="actions">
+            <button type="submit" value="login">Sign in</button>
+            <button type="submit" value="register">Create account</button>
+          </div>
+        </form>
+      </section>
+      <section id="desk" hidden aria-labelledby="desk-title">
+        <h2 id="desk-title">Your conversation</h2>
+        <p id="identity"></p>
+        <button id="logout" type="button">Sign out</button>
+        <form id="chat" method="post">
+          <label for="question">What are you studying?</label>
+          <textarea id="question" name="question" rows="4" maxlength="2000" required></textarea>
+          <button type="submit">Ask</button>
+        </form>
+        <h3>Recent turns</h3>
+        <ol id="turns" aria-label="Recent turns, newest first"></ol>
+        <p id="empty">No saved turns yet.</p>
+      </section>
+      <noscript>Enable JavaScript to use the chat page.</noscript>
+    </main>
+  </body>
+</html>

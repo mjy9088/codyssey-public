@@ -112,6 +112,7 @@ shell. Courses without a packaged VM verifier run their local suite in the guest
 | B6-1 | All 17 SQLite queries against a disposable database | |
 | B6-2 | Catalog CRUD on port 8000 | `start demo` |
 | B6-3 | Authentication, catalog, lending and returns on port 8000 | `start demo` |
+| B7-1 | Study Desk on port 8000 | Start a [local model or configure a hosted provider](../coursework/B7-1/README.md) before sending a question. |
 | E1-1 | File operations and permissions in a temporary directory | `test docker` runs the full DinD lab |
 | E1-2 | Add, list, play and reload a quiz score in a temporary directory | `run cli` (default) retains state |
 | E1-3 | 3×3 MAC classification in manual mode | `run cli` (default), `run analyze` |

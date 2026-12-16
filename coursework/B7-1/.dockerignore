@@ -1,0 +1,8 @@
+*
+!pyproject.toml
+!uv.lock
+!study_desk/
+!study_desk/**
+**/__pycache__/
+**/*.py[cod]
+**/.env*

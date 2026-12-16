@@ -1,0 +1,28 @@
+services:
+  web:
+    build: .
+    ports:
+      - '127.0.0.1:${B7_PORT:-8000}:8000'
+    environment:
+      B7_DB_PATH: /app/data/study-desk.sqlite3
+      B7_AI_URL: ${B7_AI_URL:-http://ollama:11434/v1/chat/completions}
+      B7_AI_MODEL: ${B7_AI_MODEL:-qwen2.5:0.5b}
+      B7_AI_KEY: ${B7_AI_KEY:-}
+      B7_AI_TIMEOUT: ${B7_AI_TIMEOUT:-60}
+      B7_SECURE_COOKIE: ${B7_SECURE_COOKIE:-false}
+    volumes:
+      - chat-data:/app/data
+  ollama:
+    profiles: [local-model]
+    image: ollama/ollama:0.13.5
+    volumes:
+      - model-data:/root/.ollama
+    healthcheck:
+      test: [CMD, ollama, list]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  chat-data:
+  model-data:

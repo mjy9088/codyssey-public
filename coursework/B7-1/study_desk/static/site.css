@@ -1,0 +1,66 @@
+html {
+  color-scheme: light dark;
+  font: 100% / 1.55 system-ui, sans-serif;
+}
+
+body {
+  margin: 0;
+  padding: 1rem;
+}
+
+main {
+  max-width: 42rem;
+  margin: auto;
+}
+
+form {
+  display: grid;
+  gap: 0.6rem;
+  max-width: 36rem;
+  margin-block: 1rem;
+}
+
+form p {
+  margin: 0;
+}
+
+input,
+textarea,
+button {
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.45rem 0.7rem;
+}
+
+textarea {
+  resize: vertical;
+}
+
+button {
+  justify-self: start;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+#status {
+  min-height: 1.55em;
+}
+
+#turns {
+  padding-inline-start: 1.6rem;
+}
+
+#turns li {
+  border-block-start: 1px solid GrayText;
+  padding-block: 0.6rem;
+  overflow-wrap: anywhere;
+}
+
+#turns p {
+  white-space: pre-wrap;
+  margin-block: 0.4rem;
+}
