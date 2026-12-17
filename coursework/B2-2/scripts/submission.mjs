@@ -10,7 +10,7 @@ const statePath = 'artifacts/b2-2/state.json';
 const defaultPort = 8212;
 
 const usage = `Usage: just submit <command> [options]
-  start   <github-owner>:<github-repo> <number>  (3, 4, or 5)
+  start   <github-owner>/<github-repo> <number>  (3, 4, or 5)
   join    URL
   init    --state FILE --repo OWNER/REPO --team-size 3|4|5 --base REF --plan REF
   serve   --state FILE [--port PORT]
@@ -56,11 +56,9 @@ async function serve(path, port) {
   console.log(`http://127.0.0.1:${server.address().port}`);
 }
 
-async function start(target, teamSize) {
-  const parts = target.split(':');
-  const repository = parts.join('/');
-  if (parts.length !== 2 || !isRepository(repository)) {
-    throw new Error('submission repository must be <github-owner>:<github-repo>');
+async function start(repository, teamSize) {
+  if (!isRepository(repository)) {
+    throw new Error('submission repository must be <github-owner>/<github-repo>');
   }
   rolesFor(teamSize, 1);
   withStateInitialization(statePath, () => initializeSession(repository, teamSize));
@@ -107,7 +105,7 @@ async function main([command, ...args]) {
   if (!command || command === '--help') return console.log(usage);
   if (command === '_select') return selectTodo(args[0], JSON.parse(process.env.B2_PICKS));
   if (command === 'start') {
-    if (args.length !== 2) throw new Error('usage: just submit start <github-owner>:<github-repo> <number>');
+    if (args.length !== 2) throw new Error('usage: just submit start <github-owner>/<github-repo> <number>');
     return start(args[0], number(args[1], 'team-size'));
   }
   if (command === 'join') {

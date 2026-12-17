@@ -21,10 +21,10 @@ Valid values are 2–5. Only tagged commits are replayed. Keep shared prerequisi
 In the standalone coordinator clone, set `origin` to the authorized team repository, fetch
 `origin`, and check out the local plan branch. Before starting, review the commits for material
 you are authorized to share with that repository. Run
-`just submit start <github-owner>:<github-repo> <number>`. For example, for a team of three:
+`just submit start <github-owner>/<github-repo> <number>`. For example, for a team of three:
 
 ```sh
-just submit start example:b2-2-team 3
+just submit start example/b2-2-team 3
 ```
 
 On first start, the command resolves the team repository through `gh` and pins the current
