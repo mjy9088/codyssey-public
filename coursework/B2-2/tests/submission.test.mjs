@@ -82,13 +82,20 @@ if (args[0] === 'api' && ref) {
 fs.writeFileSync(path, JSON.stringify(state));
 `, { mode: 0o700 });
 
-  const { stdout } = await execFile(process.execPath, ['--input-type=module', '-e', `
+  const reset = () => execFile(process.execPath, ['--input-type=module', '-e', `
     const { resetSubmission } = await import(process.argv[1]);
     const { closeOpenWork } = await import(process.argv[2]);
     const plan = resetSubmission('example/team', 3);
     closeOpenWork(plan.repository);
     console.log(JSON.stringify(plan));
   `, gitAdapter, githubAdapter], { cwd: project, env });
+  git('--git-dir', remote, 'config', 'receive.denyNonFastForwards', 'true');
+  await assert.rejects(reset(), /non-fast-forward/);
+  assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'),
+    'refs/heads/feature/obsolete\nrefs/heads/main');
+  git('--git-dir', remote, 'config', '--unset', 'receive.denyNonFastForwards');
+
+  const { stdout } = await reset();
   const plan = JSON.parse(stdout);
   assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'),
     'refs/heads/b2-2/submission-plan\nrefs/heads/main');
