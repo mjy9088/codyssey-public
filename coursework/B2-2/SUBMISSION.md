@@ -24,7 +24,9 @@ publish their branches from temporary checkouts.
 
 The review round assigns each participant the next participant's PR. With a two-person team,
 the coordinator reviews the only participant's PR. An interactive client shows the diff and
-submits an approval through the signed-in `gh` account after the reviewer provides notes and
-confirms. A client without interactive input leaves its assigned PR for manual review.
+submits an approval through the signed-in `gh` account after the reviewer confirms. A client
+without interactive input leaves its assigned PR for manual review.
+The coordinator and joined terminals show the current stage and the number of completed steps.
+The final summary reports approvals and skipped reviews.
 Edit `submission/metadata.json` to change generated commit, issue, PR, and approval text.
-Reviewers still provide their own findings. Merge approved PRs on GitHub.
+Review findings and merges remain on GitHub.

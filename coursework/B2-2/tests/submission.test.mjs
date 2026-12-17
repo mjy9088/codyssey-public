@@ -173,6 +173,9 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   assert.match(a.stdout, /PR #3 still needs a review/);
   assert.match(b.stdout, /\/pull\/3/);
   assert.match(b.stdout, /PR #2 still needs a review/);
+  const summary = /Submission workflow finished \(6\/6\)\. Reviews approved: 0; skipped: 2\./;
+  assert.match(a.stdout, summary);
+  assert.match(b.stdout, summary);
   await assert.rejects(run('late'), /all team member slots are taken/);
 
   assert.equal(git('--git-dir', remote, 'ls-tree', '-r', '--name-only', 'feature/participant-2'),
@@ -187,9 +190,13 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
     assert.equal(inspectPeerPull('example/team', 2), null);
     const pull = inspectPeerPull('example/team', 3);
     assert.match(pull.diff, /reviewed case/);
-    approvePeerPull('example/team', 3, pull, 'Verified the mixed whitespace fixture.', metadata);
+    approvePeerPull('example/team', 3, pull, metadata);
   `, githubAdapter, JSON.stringify(plan.metadata)], { cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: 'author-one' } });
   const github = JSON.parse(readFileSync(state, 'utf8'));
+  assert.deepEqual(github.reviewEvents, [{
+    number: 3, login: 'author-one',
+    fields: ['event=APPROVE', `commit_id=${'3'.repeat(40)}`, 'body=Reviewed "Test text normalization case 3".'],
+  }]);
   assert.deepEqual(github.ruleChanges, ['delete 10', 'create', 'delete 13', 'create']);
   assert.deepEqual(github.rulesets.find((rule) => rule.id === 11),
     { id: 11, name: 'Unrelated rule', source: 'example/team', enforcement: 'active' });
@@ -208,15 +215,25 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
 
 test('coordinator reviews the single contributor when the team has two members', async (t) => {
   const events = [];
-  const server = await listen(() => ({ repository: 'example/team', members: 1, metadata: {} }), 0,
-    (_repository, pull) => events.push(['coordinator review', pull]));
+  const hostProgress = [];
+  const clientProgress = [];
+  const server = await listen(() => ({ repository: 'example/team', members: 1, metadata: {} }), 0, (_repository, pull) => {
+    events.push(['coordinator review', pull]);
+    return 'approved';
+  }, (event) => hostProgress.push(event));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   await joinCoordinator(`http://127.0.0.1:${server.address().port}`, (task) => {
     events.push([task.kind, task.participant ?? task.number]);
     if (task.kind === 'issue') return 4;
     if (task.kind === 'pull') return 5;
-  });
+  }, (event) => clientProgress.push(event));
   assert.deepEqual(events, [['assigned', 2], ['issue', undefined], ['pull', 4], ['coordinator review', 5]]);
+  assert.deepEqual(clientProgress, hostProgress);
+  assert.deepEqual(hostProgress.filter(({ state }) => state === 'running')
+    .map(({ phase, participant }) => [phase, participant]), [['issue', 2], ['pull', 2], ['review', 1]]);
+  assert.deepEqual(hostProgress.at(-1), {
+    kind: 'progress', state: 'done', completed: 3, total: 3, approved: 1, skipped: 0,
+  });
 });
 
 test('the coordinator schedules issue, PR, and peer approval across four contributors', async (t) => {

@@ -79,7 +79,7 @@ export function inspectPeerPull(repository, number) {
   return { ...pull, diff };
 }
 
-export function approvePeerPull(repository, number, pull, notes, metadata) {
+export function approvePeerPull(repository, number, pull, metadata) {
   const current = JSON.parse(gh('pr', 'view', String(number), '--repo', `github.com/${repository}`,
     '--json', 'headRefOid,state'));
   if (current.state !== 'OPEN' || current.headRefOid !== pull.headRefOid) {
@@ -87,5 +87,5 @@ export function approvePeerPull(repository, number, pull, notes, metadata) {
   }
   return gh('api', '--hostname', 'github.com', `repos/${repository}/pulls/${number}/reviews`,
     '--method', 'POST', '-f', 'event=APPROVE', '-f', `commit_id=${pull.headRefOid}`,
-    '-f', `body=${render(metadata.approvalBody, { title: pull.title, notes })}`, '--jq', '.html_url');
+    '-f', `body=${render(metadata.approvalBody, { title: pull.title })}`, '--jq', '.html_url');
 }

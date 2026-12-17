@@ -3,39 +3,68 @@ import { createInterface } from 'node:readline';
 
 const frame = (value) => JSON.stringify(value) + '\n';
 
-export function listen(initialize, port, reviewSolo) {
+export function listen(initialize, port, reviewSolo, report = () => {}) {
   let plan;
   let tasks;
   let cursor = 0;
   let dispatched = false;
   let finished = false;
+  let latest;
+  let approved = 0;
+  let skipped = 0;
   const clients = [];
+
+  function progress(state, task, outcome) {
+    latest = {
+      kind: 'progress', state, completed: cursor, total: tasks.length, approved, skipped,
+      ...(task && { phase: task.kind, participant: task.index === -1 ? 1 : task.index + 2 }),
+      ...(outcome && { outcome }),
+    };
+    report(latest);
+    for (const { response } of clients) {
+      if (!response.destroyed) response.write(frame(latest));
+    }
+  }
 
   function finish(error) {
     if (finished) return;
     finished = true;
+    progress(error ? 'failed' : 'done', tasks[cursor]);
     for (const { response } of clients) {
       if (!response.destroyed) response.end(frame(error ? { error } : { kind: 'done' }));
     }
+  }
+
+  function advance(task, result) {
+    let outcome;
+    if (task.kind === 'review') {
+      outcome = result === 'approved' ? 'approved' : 'skipped';
+      if (outcome === 'approved') approved += 1;
+      else skipped += 1;
+    }
+    cursor += 1;
+    dispatched = false;
+    progress('completed', task, outcome);
+    dispatch();
   }
 
   function dispatch() {
     if (finished || dispatched) return;
     const task = tasks[cursor];
     if (!task) return finish();
-    if (task.index === -1) {
-      dispatched = true;
-      Promise.resolve().then(() => reviewSolo(plan.repository, clients[task.peer].pull, plan.metadata))
-        .then(() => {
-          cursor += 1;
-          dispatched = false;
-          dispatch();
-        }, (error) => finish(`coordinator review: ${error.message}`));
+    const client = clients[task.index];
+    if (task.index !== -1 && !client) {
+      progress('waiting', task);
       return;
     }
-    const client = clients[task.index];
-    if (!client) return;
     dispatched = true;
+    progress('running', task);
+    if (task.index === -1) {
+      Promise.resolve().then(() => reviewSolo(plan.repository, clients[task.peer].pull, plan.metadata))
+        .then((result) => { if (!finished) advance(task, result); },
+          (error) => finish(`coordinator review: ${error.message}`));
+      return;
+    }
     client.response.write(frame({
       kind: task.kind,
       number: task.kind === 'review' ? clients[task.peer].pull : client.issue,
@@ -58,11 +87,12 @@ export function listen(initialize, port, reviewSolo) {
 
     const index = clients.length;
     const client = { response };
-    clients.push(client);
     response.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
     response.write(frame({
       kind: 'assigned', repository: plan.repository, participant: index + 2, metadata: plan.metadata,
     }));
+    if (latest) response.write(frame(latest));
+    clients.push(client);
 
     createInterface({ input }).on('line', (line) => {
       if (finished) return;
@@ -79,9 +109,7 @@ export function listen(initialize, port, reviewSolo) {
           }
           client[task.kind] = result.number;
         }
-        cursor += 1;
-        dispatched = false;
-        dispatch();
+        advance(task, result.outcome);
       } catch {
         finish(`invalid submission result from participant ${index + 2}`);
       }
@@ -103,6 +131,7 @@ export function listen(initialize, port, reviewSolo) {
         ]).concat(plan.members === 1 ? [{ kind: 'review', index: -1, peer: 0 }] : members.map((index) => ({
           kind: 'review', index, peer: (index + 1) % plan.members,
         })));
+        dispatch();
         resolve(server);
       } catch (error) {
         server.close(() => reject(error));
@@ -111,7 +140,7 @@ export function listen(initialize, port, reviewSolo) {
   });
 }
 
-export async function joinCoordinator(address, execute) {
+export async function joinCoordinator(address, execute, report = () => {}) {
   const output = request(new URL('/join', address), {
     method: 'POST',
     headers: { 'Transfer-Encoding': 'chunked' },
@@ -132,9 +161,14 @@ export async function joinCoordinator(address, execute) {
       const task = JSON.parse(line);
       if (task.error) throw new Error(task.error);
       if (task.kind === 'done') return;
+      if (task.kind === 'progress') {
+        report(task);
+        continue;
+      }
       try {
-        const number = await execute(task);
-        if (task.kind !== 'assigned') output.write(frame({ kind: task.kind, number }));
+        const result = await execute(task);
+        if (task.kind === 'review') output.write(frame({ kind: task.kind, outcome: result }));
+        else if (task.kind !== 'assigned') output.write(frame({ kind: task.kind, number: result }));
       } catch (error) {
         output.end(frame({ error: error.message }));
         throw error;

@@ -5,7 +5,7 @@
   "issueBody": "Add an input and expected result that exercise whitespace and case normalization.",
   "pullTitle": "Test text normalization case {participant}",
   "pullBody": "Add a normalization fixture for participant {participant}. Run the tests with `node --test`.",
-  "approvalBody": "Review of \"{title}\"\n\n{notes}",
+  "approvalBody": "Reviewed \"{title}\".",
   "caseInput": "  Sample\t TEXT   {participant}  ",
   "caseExpected": "sample text {participant}"
 }
