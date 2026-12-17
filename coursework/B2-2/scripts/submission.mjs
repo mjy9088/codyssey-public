@@ -1,9 +1,10 @@
 import { existsSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
+import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { captureHistory, checkoutPrefix, fetchSubmissionPlan, gitDirectory, participantCheckout, planBase, planCommits, prepareBranch, publishCourseworkPlan, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
 import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
-import { createPullRequest, teamRepository } from '../src/submission-process.mjs';
+import { createPullRequest, protectMain, publishParticipant, teamRepository } from '../src/submission-process.mjs';
 import { renderSubmission } from '../src/submission-report.mjs';
 import { coordinator, initializeState, listen, readState, withStateInitialization } from '../src/submission-sync.mjs';
 
@@ -12,17 +13,18 @@ const defaultPort = 8212;
 
 const usage = `Usage: just submit <command> [options]
   start   <github-owner>/<github-repo> <number>  (3, 4, or 5)
-  join    URL
+  join    URL [--local]
   init    --state FILE --repo OWNER/REPO --team-size 3|4|5 --base REF --plan REF
   serve   --state FILE [--port PORT]
   status  --server URL [--state FILE]
   prepare --server URL --participant NUMBER --onto REF
-  pr      --server URL --title TITLE --body BODY
+  pr      --server URL --title TITLE --body BODY [--issue URL]
   record  --server URL --head REF [--state FILE] [--account LOGIN] [--issue URL] [--pr URL] [--review URL ...]
   export  --state FILE --history REF [--conflict URL] [--troubleshooting URL]
 
 Join assigns participant numbers in connection order. Serve binds to 0.0.0.0.
-Prepare rebases selected commits locally. After you push to your own fork, pr uses your gh account.
+Join prepares and publishes the branch, issue, and PR using your gh account.
+Use --local to prepare and record the branch without publishing it.
 Export writes the index to stdout. See SUBMISSION.md for the complete workflow.`;
 
 const commands = {
@@ -30,7 +32,7 @@ const commands = {
   serve: ['state', 'port'],
   status: ['server', 'state'],
   prepare: ['server', 'participant', 'onto'],
-  pr: ['server', 'title', 'body'],
+  pr: ['server', 'title', 'body', 'issue'],
   record: ['server', 'head', 'state', 'account', 'issue', 'pr', 'review'],
   export: ['state', 'history', 'conflict', 'troubleshooting'],
 };
@@ -69,6 +71,7 @@ async function start(repository, teamSize) {
   }
   rolesFor(teamSize, 1);
   withStateInitialization(statePath, () => initializeSession(repository, teamSize));
+  protectMain(readState(statePath).plan.repository);
   await serve(statePath, defaultPort);
 }
 
@@ -115,6 +118,7 @@ async function prepare(client, status, participant, onto) {
   } catch (error) {
     throw new Error(`branch is ready locally but sync failed: ${error.message}. Retry with record --head ${head}.`);
   }
+  return { head };
 }
 
 async function main([command, ...args]) {
@@ -125,16 +129,37 @@ async function main([command, ...args]) {
     return start(args[0], number(args[1], 'team-size'));
   }
   if (command === 'join') {
-    if (args.length !== 1) throw new Error('usage: just submit join URL');
-    const client = coordinator(args[0], { gitDirectory: gitDirectory(), register: true });
+    const { positionals, values } = parseArgs({
+      args, allowPositionals: true, options: { local: { type: 'boolean' } },
+    });
+    if (positionals.length !== 1) throw new Error('usage: just submit join URL [--local]');
+    const client = coordinator(positionals[0], { gitDirectory: gitDirectory(), register: true });
     const status = await client.join();
-    console.log(`Joined as participant ${status.participant}.`);
-    const cwd = participantCheckout(status.plan.repository, !status.progress[status.participant]);
+    const { participant, plan, progress } = status;
+    let prepared = progress[participant];
+    console.log(`Joined as participant ${participant}.`);
+    if (prepared?.pullRequest) {
+      console.log(`PR: ${prepared.pullRequest}`);
+      if (prepared.issue) console.log(`Issue: ${prepared.issue}`);
+      return;
+    }
+    const cwd = participantCheckout(plan.repository, !prepared);
     if (cwd) console.log(`Participant checkout: ${cwd}`);
-    if (status.progress[status.participant]) return;
-    const onto = fetchSubmissionPlan(status.plan, cwd ?? undefined);
+    const onto = prepared ? null : fetchSubmissionPlan(plan, cwd ?? undefined);
     if (cwd) process.chdir(cwd);
-    return prepare(client, status, status.participant, onto);
+    prepared ??= await prepare(client, status, participant, onto);
+    if (!prepared || values.local) return;
+    requireNoGitOperation();
+    const branch = participantBranch(participant);
+    if (resolveCommit(`refs/heads/${branch}`) !== prepared.head) {
+      throw new Error('local branch differs from the recorded head; inspect it and use record to sync the intended commit');
+    }
+    console.log(`Publishing ${branch} to ${plan.repository}.`);
+    const record = withStateInitialization(join(gitDirectory(), 'b2-2-publication'),
+      () => publishParticipant({ plan, participant, prepared }));
+    console.log(`Issue: ${record.issue}\nPR: ${record.pullRequest}`);
+    await client.record(record);
+    return;
   }
   const values = options(command, args);
   const get = (name) => required(values, name);
@@ -184,7 +209,9 @@ async function main([command, ...args]) {
       const branch = participantBranch(participant);
       const head = resolveCommit(`refs/heads/${branch}`);
       if (head !== prepared.head) throw new Error('local branch differs from the recorded head');
-      const record = createPullRequest({ repository: plan.repository, branch, head, title, body });
+      const issue = values.issue ?? prepared.issue;
+      if (!issue) throw new Error('supply the linked GitHub issue with --issue URL');
+      const record = createPullRequest({ repository: plan.repository, branch, head, title, body, issue });
       console.log(record.pullRequest);
       try {
         await client.record({ ...prepared, ...record });

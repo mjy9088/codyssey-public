@@ -3,7 +3,7 @@ import { execFile as execFileCallback, execFileSync, spawn } from 'node:child_pr
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -122,6 +122,80 @@ async function server(t, { dir, env }) {
   ]);
 }
 
+test('join publishes an issue and PR and reuses the issue after a failed PR request', { timeout: 30_000 }, async (t) => {
+  const f = fixture(t);
+  const { dir, env, git, run, commit } = f;
+  const base = commit('base.txt', 'base', 'Submission base');
+  git('switch', '-c', 'plan');
+  commit('feature.txt', 'feature', 'Assigned change', 'B2-2-Role: 2');
+  git('switch', 'main');
+  git('update-ref', 'refs/remotes/upstream/main', base);
+  await run('init', ...settings, '--base', base, '--plan', 'plan');
+  const url = await server(t, f);
+  await run('join', url, '--local');
+
+  const remote = join(dir, 'fork.git');
+  git('init', '--bare', '-b', 'main', remote);
+  git('config', `url.${remote}.insteadOf`, 'https://github.com/fixture-member/fixture.git');
+  mkdirSync(join(dir, 'bin'));
+  env.PATH = join(dir, 'bin') + delimiter + env.PATH;
+  env.FIXTURE_GH_STATE = join(dir, 'github.json');
+  writeFileSync(join(dir, 'bin', 'gh'), String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+const path = process.env.FIXTURE_GH_STATE;
+const state = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path)) : { issues: [], failures: 0 };
+const repo = 'https://github.com/example/fixture';
+function save() { fs.writeFileSync(path, JSON.stringify(state)); }
+if (args.includes('user')) console.log('fixture-member');
+else if (args.includes('repos/example/fixture') && args.includes('.default_branch')) console.log('main');
+else if (args.includes('repos/example/fixture/rulesets') && args.includes('POST')) {
+  state.ruleset = { ...JSON.parse(fs.readFileSync(0, 'utf8')), id: 42, source: 'example/fixture' };
+  save();
+} else if (args.includes('repos/example/fixture/rulesets')) {
+  console.log(JSON.stringify([state.ruleset ? [state.ruleset] : []]));
+} else if (args.includes('repos/example/fixture/rulesets/42')) console.log(JSON.stringify(state.ruleset));
+else if (args.includes('repos/example/fixture/pulls')) console.log('[[]]');
+else if (args.includes('repos/fixture-member/fixture')) console.log('example/fixture');
+else if (args[0] === 'repo' && args[1] === 'fork') {}
+else if (args.includes('repos/example/fixture/issues')) console.log(JSON.stringify([state.issues]));
+else if (args[0] === 'issue' && args[1] === 'create') {
+  const issue = { html_url: repo + '/issues/1', body: args.find((arg) => arg.startsWith('--body=')).slice(7) };
+  state.issues.push(issue);
+  save();
+  console.log(issue.html_url);
+} else if (args[0] === 'pr' && args[1] === 'create') {
+  if (!state.failures) {
+    state.failures++;
+    save();
+    process.exit(1);
+  }
+  if (!args.some((arg) => arg.split('\n').includes('Closes #1'))) process.exit(2);
+  console.log(repo + '/pull/1');
+} else process.exit(2);
+`, { mode: 0o700 });
+
+  const adapter = new URL('../src/submission-process.mjs', import.meta.url).href;
+  await execFile(process.execPath, ['--input-type=module', '-e',
+    'const { protectMain } = await import(process.argv[1]); protectMain("example/fixture"); protectMain("example/fixture");',
+    adapter], { cwd: dir, env });
+  await assert.rejects(run('join', url), /pr create/);
+  const { stdout } = await run('join', url);
+  assert.match(stdout, /Issue: https:\/\/github.com\/example\/fixture\/issues\/1/);
+  assert.match(stdout, /PR: https:\/\/github.com\/example\/fixture\/pull\/1/);
+  await run('join', url);
+  const github = JSON.parse(readFileSync(env.FIXTURE_GH_STATE, 'utf8'));
+  assert.equal(github.issues.length, 1);
+  assert.deepEqual(github.ruleset.conditions.ref_name, { include: ['refs/heads/main'], exclude: [] });
+  assert.deepEqual(github.ruleset.bypass_actors, []);
+  assert.equal(github.ruleset.enforcement, 'active');
+  assert.equal(github.ruleset.rules[0].type, 'pull_request');
+  assert.equal(github.ruleset.rules[0].parameters.required_approving_review_count, 1);
+  const status = JSON.parse((await run('status', '--server', url)).stdout);
+  assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/b2-2/participant-2'), status.progress[2].head);
+  assert.equal(status.progress[2].pullRequest, 'https://github.com/example/fixture/pull/1');
+});
+
 test('join fetches the named submission repository into a separate monorepo checkout', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
   const { dir, env, git, run, commit } = f;
@@ -138,7 +212,7 @@ test('join fetches the named submission repository into a separate monorepo chec
   mkdirSync(project, { recursive: true });
   env.GIT_CONFIG_GLOBAL = join(dir, 'gitconfig');
   git('config', '--global', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
-  const { stdout } = await execFile(process.execPath, [cli, 'join', url], { cwd: project, env });
+  const { stdout } = await execFile(process.execPath, [cli, 'join', url, '--local'], { cwd: project, env });
   assert.match(stdout, /Prepared feature\/b2-2\/participant-2/);
   const child = join(project, 'artifacts/b2-2/checkouts/example/fixture');
   assert.equal(git('-C', child, 'branch', '--show-current'), 'feature/b2-2/participant-2');
@@ -165,18 +239,18 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   await assert.rejects(run('status', ...client), /join this coordinator/);
   await assert.rejects(run('join', `${url}/#old-invite`), /plain coordinator URL/);
   writeFileSync(join(dir, 'dirty.txt'), 'dirty');
-  await assert.rejects(run('join', url), /clean/);
+  await assert.rejects(run('join', url, '--local'), /clean/);
   await assert.rejects(run('prepare', ...client, '--participant', '3', '--onto', 'main'), /403/);
   assert.equal(git('branch', '--list', 'feature/b2-2/participant-2'), '');
   await assert.rejects(run('pr', ...client, '--title', 'Test preflight', '--body', 'No branch'), /prepare and record/);
   rmSync(join(dir, 'dirty.txt'));
   git('branch', 'feature/b2-2/participant-2', updated);
-  await assert.rejects(run('join', url), /already contains work/);
+  await assert.rejects(run('join', url, '--local'), /already contains work/);
   assert.equal(git('rev-parse', 'feature/b2-2/participant-2'), updated);
   git('update-ref', 'refs/heads/feature/b2-2/participant-2', role4, updated);
-  const { stdout } = await run('join', url);
+  const { stdout } = await run('join', url, '--local');
   assert.match(stdout, /feature\/b2-2\/participant-2/);
-  assert.match((await run('join', url)).stdout, /Joined as participant 2/);
+  assert.match((await run('join', url, '--local')).stdout, /Joined as participant 2/);
   const request = (endpoint, method, credential, record) => fetch(new URL(endpoint, url), {
     method, headers: { Authorization: `Bearer ${credential}` }, body: record && JSON.stringify(record),
   });
@@ -244,7 +318,7 @@ test('invalid trailers fail before state creation; conflicts never record succes
   await run('init', ...settings, '--base', base, '--plan', 'plan');
   git('update-ref', 'refs/remotes/upstream/main', 'main');
   const url = await server(t, f);
-  await assert.rejects(run('join', url), /git rebase --continue/);
+  await assert.rejects(run('join', url, '--local'), /git rebase --continue/);
   assert.ok(git('ls-files', '-u'));
   const snapshot = JSON.parse((await run('status', '--server', url)).stdout);
   assert.deepEqual(snapshot.progress, {});
@@ -253,7 +327,7 @@ test('invalid trailers fail before state creation; conflicts never record succes
   git('switch', '-c', 'already-applied', base);
   const applied = commit('shared.txt', 'role two', 'Apply the change upstream');
   git('update-ref', 'refs/remotes/upstream/main', applied);
-  await assert.rejects(run('join', url), /git rebase --continue/);
+  await assert.rejects(run('join', url, '--local'), /git rebase --continue/);
   assert.equal(git('rev-parse', 'REBASE_HEAD'), planTip);
   assert.deepEqual(JSON.parse((await run('status', '--server', url)).stdout).progress, {});
   git('rebase', '--abort');

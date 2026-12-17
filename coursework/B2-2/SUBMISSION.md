@@ -2,7 +2,8 @@
 
 The disposable lab is not evidence of human collaboration. Use the CLI below only in a
 separately authorized GitHub team repository, with real participants and their own accounts.
-Use Just, Node.js 22+, Git 2.45+, and the installed GitHub CLI (`gh`).
+Use Just, Node.js 22+, the Git already available on your machine, and the installed GitHub CLI (`gh`).
+On macOS, the Git supplied by the system developer tools works for this workflow.
 Sign in with `gh auth login` on each machine using the
 participant's own account. The submission commands use the installed CLI and its saved
 login. No separate GitHub personal access token is required.
@@ -52,6 +53,9 @@ Both flows publish the plan to the coordinator-owned
 `b2-2/submission-plan` branch. If the branch already exists, the push uses an explicit lease so a
 concurrent remote update blocks replacement. Reserve this branch for the coordinator's plan
 and keep participant work on separate branches. Keep the command running while people join.
+The coordinator needs permission to manage repository rulesets. `start` requires `main` as the
+default branch and installs the **B2-2 PR-only main** ruleset with one required approval and an
+empty bypass list. Review and merge participant work through its GitHub PR.
 Restarting with the saved state reuses the plan and progress without publishing again.
 Share the same plain coordinator URL with the team. If several addresses are printed, choose
 one the team can reach. Keep the state file at `artifacts/b2-2/state.json` out of Git and run
@@ -87,7 +91,7 @@ The submission recipe runs directly with Node from mise.
 When the local plan or base ref is missing, `join` fetches it from the GitHub repository selected
 by the coordinator. From the monorepo the command prints a separate checkout path under
 `artifacts/b2-2/checkouts/`. Continue running Just from `coursework/B2-2`, and run Git editing
-and push commands in the printed checkout. Add your personal fork as `origin` there before pushing.
+commands in the printed checkout.
 
 `join` assigns slots in connection order starting at participant 2. The clone saves its
 registration in Git's metadata directory and reuses it on retries to the same URL.
@@ -97,20 +101,23 @@ authors and records the new head. On conflict, resolve and run `git rebase --con
 inspect the result and run `just submit record --server "$server" --head HEAD` to sync.
 After a failed or aborted rebase, `join` can retry an existing participant branch that still points
 at the original plan. If the branch has other commits, inspect it before retrying or record its
-completed head manually.
+completed head manually. Once the local head is ready, `join` pushes the participant branch,
+creates a tracking issue and opens a PR against `main` using the signed-in `gh` account.
+The PR closes its linked issue when merged. Existing GitHub records for the same contribution
+are reused on retry. Use `just submit join "$server" --local` to prepare locally before publishing.
 
 Inspect the commits and run the team's checks before explicitly publishing to your fork. Substitute
 your own branch number; the fork must have the same repository name as the team repository.
 
 ```sh
 git push origin feature/b2-2/participant-2
-just submit pr --server "$server" --title "$pr_title" --body "$pr_body"
+just submit pr --server "$server" --title "$pr_title" --body "$pr_body" --issue "$issue_url"
 ```
 
-`pr` uses the signed-in `gh` account, checks the fork branch against the recorded head, opens a
-PR against the approved team's `main`, and syncs its URL. It does not push a branch or request
-merge. You may open a PR yourself instead (including for the coordinator or unassigned work).
-If PR creation succeeded but sync failed, record the existing URL rather than opening another PR.
+For manual publication, `pr` uses the signed-in `gh` account, checks the fork branch against the
+recorded head, opens a linked PR against the team's `main`, and syncs its URL. For additional
+contributions, create a separate issue and open a PR with a closing reference such as
+`Closes #42`. Team members carry out the reviews and merges on GitHub.
 
 ## 3. Record evidence and generate the index
 

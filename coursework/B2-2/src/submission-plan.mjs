@@ -38,6 +38,10 @@ function evidenceLink(repository, kind, url) {
   return url;
 }
 
+export function issueNumber(repository, url) {
+  return evidenceLink(repository, 'issue', url).split('/').at(-1);
+}
+
 export function progressRecord(repository, input) {
   if (!isOid(input?.head)) throw new Error('progress requires a full commit ID');
   const { head, account, issue, pullRequest, reviews } = input;

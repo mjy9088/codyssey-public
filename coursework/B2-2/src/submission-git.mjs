@@ -35,6 +35,11 @@ export function gitDirectory() {
   return git('rev-parse', '--absolute-git-dir').trim();
 }
 
+export function pushParticipant(repository, branch, head) {
+  const ref = `refs/heads/${branch}`;
+  runGit([...credential, 'push', '--no-follow-tags', '--', githubRemote(repository), `${head}:${ref}`]);
+}
+
 export function participantCheckout(repository, initialize = false) {
   if (checkoutPrefix() !== 'coursework/B2-2/') return null;
   if (!isRepository(repository)) throw new Error('coordinator plan has an invalid GitHub repository');
