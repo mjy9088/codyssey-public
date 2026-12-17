@@ -1,7 +1,9 @@
 # Submission Handoff
 
-Run both commands from `coursework/B2-2` with Just and Node available and with Git and `gh` already
-configured to access the team repository.
+Run `mise install` from `coursework/B2-2` to install the project's Node and GitHub CLI plus
+the repository's shared Just. Run the commands below from the same directory. If mise is
+outside your shell's active environment, prefix each command with `mise exec --`. Git and
+`gh` must already have access to the team repository.
 
 ```sh
 just submit start example/b2-2-team 3
