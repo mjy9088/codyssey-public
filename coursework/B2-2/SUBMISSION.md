@@ -50,9 +50,8 @@ In Windows PowerShell, select the project Justfile explicitly:
 mise exec -- just --justfile workflow.just submit join 'http://coordinator-host:8212'
 ```
 
-The command prints your participant number and, from the monorepo, a separate checkout path for
-the current session. It fetches the plan when needed, rebases your assigned commits, pushes a
+Each invocation takes the next available participant number. The command prints that number and,
+from the monorepo, its checkout path. It fetches the plan when needed, rebases your assigned commits, pushes a
 feature branch to the team repository, and opens an issue and a PR with a closing reference.
-Use `--local` to prepare without publishing. A completed join prints the recorded links on
-subsequent runs. Retrying an incomplete publication can close existing open PRs and issues and
-requires administrator access. Review and merge PRs on GitHub, and record actual team evidence there.
+Use `--local` to prepare without publishing. Review and merge PRs on GitHub, and record actual
+team evidence there.

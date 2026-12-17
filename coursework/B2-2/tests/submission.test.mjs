@@ -1,40 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFile as execFileCallback, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { rolesFor } from '../src/submission-plan.mjs';
-import { coordinator, listen } from '../src/submission-sync.mjs';
+import { joinCoordinator, listen } from '../src/submission-sync.mjs';
 
 const execFile = promisify(execFileCallback);
 const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
 const gitAdapter = new URL('../src/submission-git.mjs', import.meta.url).href;
-
-test('coordinator sync retries a dropped response without changing the record', async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), 'b2-2-sync-'));
-  const records = [];
-  const server = createServer(async (request, response) => {
-    let body = '';
-    for await (const chunk of request) body += chunk.toString();
-    records.push(JSON.parse(body));
-    if (records.length === 1) request.socket.destroy();
-    else response.end(body);
-  });
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', resolve);
-  });
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const client = coordinator(`http://127.0.0.1:${server.address().port}`, { gitDirectory: dir, register: true });
-  const record = { head: 'a'.repeat(40), pullRequest: 'https://github.com/example/fixture/pull/2' };
-  assert.deepEqual(await client.record(record), record);
-  assert.deepEqual(records, [record, record]);
-});
 
 test('delegation keeps all four role slots assigned exactly once', () => {
   assert.deepEqual(rolesFor(3, 2), [2, 4]);
@@ -151,9 +128,7 @@ async function server(t, fixture, base) {
   return `http://localhost:${listener.address().port}`;
 }
 
-const statusFor = (dir, url) => coordinator(url, { gitDirectory: join(dir, '.git') }).status();
-
-test('retry closes open work after an incomplete publication and preserves a recorded pair', { timeout: 30_000 }, async (t) => {
+test('start cleanup restores protection and join publishes a linked issue and PR', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
   const { dir, env, git, run, commit } = f;
   const base = commit('base.txt', 'base', 'Submission base');
@@ -161,29 +136,24 @@ test('retry closes open work after an incomplete publication and preserves a rec
   commit('feature.txt', 'feature', 'Assigned change', 'B2-2-Role: 2');
   git('switch', 'main');
   git('update-ref', 'refs/remotes/upstream/main', base);
-  const url = await server(t, f, base);
-  await run('join', url, '--local');
-
+  writeFileSync(join(dir, '.git', 'info', 'exclude'), '/team.git/\n/bin/\n/github.json\n/start-github.json\n');
   const remote = join(dir, 'team.git');
   git('init', '--bare', '-b', 'main', remote);
   git('config', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
   mkdirSync(join(dir, 'bin'));
   env.PATH = join(dir, 'bin') + delimiter + env.PATH;
   env.FIXTURE_GH_STATE = join(dir, 'github.json');
-  env.FIXTURE_HEAD = git('rev-parse', 'HEAD');
   writeFileSync(join(dir, 'bin', 'gh'), String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 const path = process.env.FIXTURE_GH_STATE;
 const state = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path)) : {
   issues: [{ number: 1, state: 'open' }],
-  pulls: [{ number: 1, state: 'open', head: { sha: 'unrelated' } }],
-  failures: 0
+  pulls: [{ number: 1, state: 'open' }]
 };
 const repo = 'https://github.com/example/fixture';
 function save() { fs.writeFileSync(path, JSON.stringify(state)); }
-if (args.includes('user')) console.log('fixture-member');
-else if (args.includes('repos/example/fixture') && args.includes('.default_branch')) console.log('main');
+if (args.includes('repos/example/fixture') && args.includes('.default_branch')) console.log('main');
 else if (args.includes('repos/example/fixture') && args.includes('.permissions.admin')) {
   console.log(process.env.FIXTURE_DENY_ADMIN ? 'false' : 'true');
 }
@@ -203,17 +173,8 @@ else if (args.includes('repos/example/fixture/rulesets') && args.includes('POST'
   }
   console.log(JSON.stringify(state.ruleset));
 }
-else if (args.includes('repos/example/fixture/pulls')) {
-  if (args.some((arg) => arg.startsWith('head=')) && !args.includes('head=example:feature/b2-2/participant-2')) process.exit(2);
-  const pulls = args.some((arg) => arg.startsWith('head='))
-    ? state.pulls.filter((pull) => pull.head.sha === process.env.FIXTURE_HEAD)
-    : state.pulls.filter((pull) => pull.state === 'open');
-  console.log(JSON.stringify([pulls]));
-}
-else if (args.includes('repos/example/fixture/issues')) {
-  const issues = args.includes('state=open') ? state.issues.filter((issue) => issue.state === 'open') : state.issues;
-  console.log(JSON.stringify([issues]));
-}
+else if (args.includes('repos/example/fixture/pulls')) console.log(JSON.stringify([state.pulls.filter((pull) => pull.state === 'open')]));
+else if (args.includes('repos/example/fixture/issues')) console.log(JSON.stringify([state.issues.filter((issue) => issue.state === 'open')]));
 else if (args.includes('PATCH')) {
   const [, , , collection, number] = args.find((arg) => arg.startsWith('repos/example/fixture/')).split('/');
   state[collection].find((item) => item.number === Number(number)).state = 'closed';
@@ -227,14 +188,9 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   console.log(issue.html_url);
 } else if (args[0] === 'pr' && args[1] === 'create') {
   if (args[args.indexOf('--head') + 1] !== 'feature/b2-2/participant-2') process.exit(2);
-  if (!state.failures) {
-    state.failures++;
-    save();
-    process.exit(1);
-  }
   if (!args.some((arg) => arg.split('\n').includes('Closes #' + state.issues.at(-1).number))) process.exit(2);
   const number = state.pulls.length + 1;
-  const pull = { number, state: 'open', html_url: repo + '/pull/' + number, head: { sha: process.env.FIXTURE_HEAD } };
+  const pull = { number, state: 'open', html_url: repo + '/pull/' + number };
   state.pulls.push(pull);
   save();
   console.log(pull.html_url);
@@ -256,32 +212,18 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   assert.equal(resetState.ruleset.enforcement, 'active');
   env.FIXTURE_GH_STATE = publicationState;
   env.FIXTURE_DENY_WRITE = '1';
-  await assert.rejects(run('join', url), /needs write access/);
+  const deniedUrl = await server(t, f, base);
+  await assert.rejects(run('join', deniedUrl), /needs write access/);
   delete env.FIXTURE_DENY_WRITE;
-  await assert.rejects(run('join', url), /pr create/);
-  env.FIXTURE_DENY_ADMIN = '1';
-  await assert.rejects(run('join', url), /requires administrator access/);
-  const denied = JSON.parse(readFileSync(env.FIXTURE_GH_STATE, 'utf8'));
-  assert.deepEqual(denied.issues.map(({ state }) => state), ['open', 'open']);
-  assert.deepEqual(denied.pulls.map(({ state }) => state), ['open']);
-  delete env.FIXTURE_DENY_ADMIN;
+  const url = await server(t, f, base);
   const { stdout } = await run('join', url);
-  assert.match(stdout, /Closed 1 PR\(s\) and 2 issue\(s\)/);
-  assert.match(stdout, /Issue: https:\/\/github.com\/example\/fixture\/issues\/3/);
+  assert.match(stdout, /Issue: https:\/\/github.com\/example\/fixture\/issues\/2/);
   assert.match(stdout, /PR: https:\/\/github.com\/example\/fixture\/pull\/2/);
-  const published = readFileSync(env.FIXTURE_GH_STATE, 'utf8');
-  const repeated = (await run('join', url)).stdout;
-  assert.match(repeated, /Issue: https:\/\/github.com\/example\/fixture\/issues\/3/);
-  assert.match(repeated, /PR: https:\/\/github.com\/example\/fixture\/pull\/2/);
-  assert.doesNotMatch(repeated, /Publishing|Closed/);
-  assert.equal(readFileSync(env.FIXTURE_GH_STATE, 'utf8'), published);
-  const github = JSON.parse(published);
-  assert.deepEqual(github.issues.map(({ state }) => state), ['closed', 'closed', 'open']);
-  assert.deepEqual(github.pulls.map(({ state }) => state), ['closed', 'open']);
-  const status = await statusFor(dir, url);
-  assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/b2-2/participant-2'), status.progress[2].head);
+  const github = JSON.parse(readFileSync(env.FIXTURE_GH_STATE, 'utf8'));
+  assert.deepEqual(github.issues.map(({ state }) => state), ['open', 'open']);
+  assert.deepEqual(github.pulls.map(({ state }) => state), ['open', 'open']);
+  assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/b2-2/participant-2'), git('rev-parse', 'HEAD'));
   assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads/main'), '');
-  assert.equal(status.progress[2].pullRequest, 'https://github.com/example/fixture/pull/2');
 });
 
 test('join fetches the named submission repository into a separate monorepo checkout', { timeout: 30_000 }, async (t) => {
@@ -290,6 +232,7 @@ test('join fetches the named submission repository into a separate monorepo chec
   const base = commit('base.txt', 'base', 'Submission base');
   git('switch', '-c', 'plan');
   commit('role.txt', 'participant work', 'Role two', 'B2-2-Role: 2');
+  commit('third.txt', 'third participant', 'Role three', 'B2-2-Role: 3');
   git('switch', 'main');
   const remote = join(dir, 'remote.git');
   git('init', '--bare', '-b', 'main', remote);
@@ -301,21 +244,28 @@ test('join fetches the named submission repository into a separate monorepo chec
   git('config', '--global', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
   const { stdout } = await execFile(process.execPath, [cli, 'join', url, '--local'], { cwd: project, env });
   assert.match(stdout, /Prepared feature\/b2-2\/participant-2/);
-  const { session } = await statusFor(dir, url);
-  const child = join(project, `artifacts/b2-2/checkouts/example/fixture-${session}`);
+  const child = stdout.split('Participant checkout: ')[1].split('\n')[0];
   assert.equal(git('-C', child, 'branch', '--show-current'), 'feature/b2-2/participant-2');
   assert.equal(readFileSync(join(child, 'role.txt'), 'utf8'), 'participant work\n');
+  const second = await execFile(process.execPath, [cli, 'join', url, '--local'], { cwd: project, env });
+  assert.match(second.stdout, /Joined as participant 3/);
+  const third = second.stdout.split('Participant checkout: ')[1].split('\n')[0];
+  assert.notEqual(third, child);
+  assert.equal(readFileSync(join(third, 'third.txt'), 'utf8'), 'third participant\n');
+  await assert.rejects(execFile(process.execPath, [cli, 'join', url, '--local'], { cwd: project, env }),
+    /all team member slots/);
+  assert.ok(readdirSync(join(dir, '.git')).every((name) => !name.endsWith('.credential')));
   assert.equal(git('rev-parse', 'HEAD'), base);
   assert.equal(git('branch', '--show-current'), 'main');
   const newUrl = await server(t, f, base);
-  await execFile(process.execPath, [cli, 'join', newUrl, '--local'], { cwd: project, env });
-  const fresh = await statusFor(dir, newUrl);
-  assert.equal(fresh.participant, 2);
-  assert.notEqual(fresh.session, session);
+  const fresh = await execFile(process.execPath, [cli, 'join', newUrl, '--local'], { cwd: project, env });
+  assert.match(fresh.stdout, /Joined as participant 2/);
+  assert.notEqual(fresh.stdout.split('Participant checkout: ')[1].split('\n')[0], child);
   assert.equal(git('-C', child, 'branch', '--show-current'), 'feature/b2-2/participant-2');
+
 });
 
-test('selective rebase, authenticated progress, and fresh session slots', { timeout: 30_000 }, async (t) => {
+test('selective rebase preserves original authors and existing work', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
   const { dir, git, run, commit } = f;
   const base = commit('base.txt', 'base', 'Start team repository');
@@ -327,29 +277,20 @@ test('selective rebase, authenticated progress, and fresh session slots', { time
   git('switch', 'main');
   const updated = commit('upstream.txt', 'upstream', 'Advance target');
   git('update-ref', 'refs/remotes/upstream/main', updated);
-  const url = await server(t, f, base);
-  await assert.rejects(run('join', `${url}/#old-invite`), /plain coordinator URL/);
+  const dirtyUrl = await server(t, f, base);
+  await assert.rejects(run('join', `${dirtyUrl}/#old-invite`), /plain coordinator URL/);
   writeFileSync(join(dir, 'dirty.txt'), 'dirty');
-  await assert.rejects(run('join', url, '--local'), /clean/);
+  await assert.rejects(run('join', dirtyUrl, '--local'), /clean/);
   assert.equal(git('branch', '--list', 'feature/b2-2/participant-2'), '');
   rmSync(join(dir, 'dirty.txt'));
   git('branch', 'feature/b2-2/participant-2', updated);
-  await assert.rejects(run('join', url, '--local'), /already contains work/);
+  const existingUrl = await server(t, f, base);
+  await assert.rejects(run('join', existingUrl, '--local'), /already contains work/);
   assert.equal(git('rev-parse', 'feature/b2-2/participant-2'), updated);
   git('update-ref', 'refs/heads/feature/b2-2/participant-2', role4, updated);
+  const url = await server(t, f, base);
   const { stdout } = await run('join', url, '--local');
   assert.match(stdout, /feature\/b2-2\/participant-2/);
-  assert.match((await run('join', url, '--local')).stdout, /Joined as participant 2/);
-  const request = (endpoint, method, credential, record) => fetch(new URL(endpoint, url), {
-    method, headers: { Authorization: `Bearer ${credential}` }, body: record && JSON.stringify(record),
-  });
-  const thirdCredential = 'a'.repeat(64);
-  const next = await request('/join', 'POST', thirdCredential);
-  assert.equal(next.status, 200);
-  assert.equal((await next.json()).participant, 3);
-  const full = await request('/join', 'POST', 'b'.repeat(64));
-  assert.equal(full.status, 409);
-  assert.match((await full.json()).error, /all team member slots/);
   const head = git('rev-parse', 'HEAD');
   assert.equal(git('rev-parse', 'HEAD~2'), updated);
   assert.equal(git('log', '--format=%s', `${updated}..HEAD`), 'Slot four\nSlot two');
@@ -358,28 +299,18 @@ test('selective rebase, authenticated progress, and fresh session slots', { time
   assert.notEqual(head, role4);
   assert.equal(git('rev-parse', 'plan'), role4);
   assert.equal(git('rev-parse', 'main'), updated);
-  const snapshot = await statusFor(dir, url);
-  assert.equal(snapshot.progress[2].head, head);
-  assert.deepEqual(snapshot.plan.commits.filter(({ role }) => [2, 4].includes(role)).map(({ oid }) => oid), [role2, role4]);
-  assert.ok(!JSON.stringify(snapshot).includes(thirdCredential));
   assert.equal(git('remote'), '');
+  const second = await joinCoordinator(url);
+  assert.equal(second.participant, 3);
+  assert.deepEqual(Object.keys(second).sort(), ['participant', 'plan', 'session']);
+  assert.deepEqual(second.plan.commits.filter(({ role }) => [2, 4].includes(role)).map(({ oid }) => oid), [role2, role4]);
+  await assert.rejects(joinCoordinator(url), /all team member slots/);
 
-  const invalid = await request('/progress', 'PUT', thirdCredential, {
-    head, pullRequest: 'https://github.com/example/wrong/pull/2',
-  });
-  assert.equal(invalid.status, 400);
-  const newSession = await server(t, f, base);
-  const firstInFreshSession = await fetch(new URL('/join', newSession), {
-    method: 'POST', headers: { Authorization: `Bearer ${thirdCredential}` },
-  });
-  const fresh = await firstInFreshSession.json();
-  assert.equal(fresh.participant, 2);
-  assert.deepEqual(fresh.progress, {});
 });
 
-test('invalid trailers are rejected; conflicts never record success', { timeout: 30_000 }, async (t) => {
+test('invalid trailers are rejected and rebase stops on conflicts or an emptied commit', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
-  const { dir, git, run, commit } = f;
+  const { git, run, commit } = f;
   const base = commit('shared.txt', 'base', 'Start');
   git('switch', '-c', 'bad');
   commit('shared.txt', 'invalid', 'Bad trailer', 'B2-2-Role: 1');
@@ -394,15 +325,13 @@ test('invalid trailers are rejected; conflicts never record success', { timeout:
   const url = await server(t, f, base);
   await assert.rejects(run('join', url, '--local'), /git rebase --continue/);
   assert.ok(git('ls-files', '-u'));
-  const snapshot = await statusFor(dir, url);
-  assert.deepEqual(snapshot.progress, {});
   git('rebase', '--abort');
   assert.equal(git('ls-files', '-u'), '');
   git('switch', '-c', 'already-applied', base);
   const applied = commit('shared.txt', 'role two', 'Apply the change upstream');
   git('update-ref', 'refs/remotes/upstream/main', applied);
-  await assert.rejects(run('join', url, '--local'), /git rebase --continue/);
+  const secondUrl = await server(t, f, base);
+  await assert.rejects(run('join', secondUrl, '--local'), /git rebase --continue/);
   assert.equal(git('rev-parse', 'REBASE_HEAD'), planTip);
-  assert.deepEqual((await statusFor(dir, url)).progress, {});
   git('rebase', '--abort');
 });

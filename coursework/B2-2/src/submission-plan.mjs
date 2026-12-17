@@ -19,7 +19,6 @@ export function commitRole(oid, trailers) {
 }
 
 export const isOid = (oid) => typeof oid === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid);
-export const isAccount = (account) => typeof account === 'string' && /^[a-z\d](?:[a-z\d-]{0,37}[a-z\d])?$/i.test(account);
 export const isRepository = (repo) => typeof repo === 'string' && /^[\w-]+\/[\w.-]+$/.test(repo)
   && !repo.endsWith('/.') && !repo.endsWith('/..');
 export const participantBranch = (participant) => `feature/b2-2/participant-${participant}`;
@@ -27,7 +26,6 @@ export const participantBranch = (participant) => `feature/b2-2/participant-${pa
 const paths = {
   issue: /^\/issues\/[1-9]\d*$/,
   pullRequest: /^\/pull\/[1-9]\d*$/,
-  review: /^\/pull\/[1-9]\d*#(?:pullrequestreview-|discussion_r|issuecomment-)[1-9]\d*$/,
 };
 
 function evidenceLink(repository, kind, url) {
@@ -42,19 +40,6 @@ export function issueNumber(repository, url) {
   return evidenceLink(repository, 'issue', url).split('/').at(-1);
 }
 
-export function progressRecord(repository, input) {
-  if (!isOid(input?.head)) throw new Error('progress requires a full commit ID');
-  const { head, account, issue, pullRequest, reviews } = input;
-  const record = { head };
-  if (account !== undefined) {
-    if (!isAccount(account)) throw new Error('account must be a GitHub login');
-    record.account = account;
-  }
-  if (issue !== undefined) record.issue = evidenceLink(repository, 'issue', issue);
-  if (pullRequest !== undefined) record.pullRequest = evidenceLink(repository, 'pullRequest', pullRequest);
-  if (reviews !== undefined) {
-    if (!Array.isArray(reviews) || !reviews.length) throw new Error('at least one review or response link is required');
-    record.reviews = [...new Set(reviews.map((url) => evidenceLink(repository, 'review', url)))].sort();
-  }
-  return record;
+export function pullRequestLink(repository, url) {
+  return evidenceLink(repository, 'pullRequest', url);
 }

@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { pushParticipant } from './submission-git.mjs';
-import { isAccount, isOid, isRepository, issueNumber, participantBranch, progressRecord } from './submission-plan.mjs';
+import { isOid, isRepository, issueNumber, participantBranch, pullRequestLink } from './submission-plan.mjs';
 
 function gh(...args) {
   return runGh(args);
@@ -24,15 +24,11 @@ function listGitHubItems(endpoint, ...fields) {
 }
 
 function closeOpenRepositoryWork(repository) {
-  if (!isRepository(repository)) throw new Error('invalid GitHub repository for retry cleanup');
   const endpoint = `repos/${repository}`;
-  if (githubApi(endpoint, '--jq', '.permissions.admin') !== 'true') {
-    throw new Error(`repository-wide retry requires administrator access to ${repository}`);
-  }
   const pulls = listGitHubItems(`${endpoint}/pulls`, '-f', 'state=open');
   const issues = listGitHubItems(`${endpoint}/issues`, '-f', 'state=open').filter((issue) => !issue.pull_request);
   if ([...pulls, ...issues].some(({ number }) => !Number.isSafeInteger(number) || number < 1)) {
-    throw new Error('GitHub returned an invalid PR or issue number during retry cleanup');
+    throw new Error('GitHub returned an invalid PR or issue number during startup cleanup');
   }
   for (const { number } of pulls) githubApi(`${endpoint}/pulls/${number}`, '--method', 'PATCH', '-f', 'state=closed');
   for (const { number } of issues) githubApi(`${endpoint}/issues/${number}`, '--method', 'PATCH', '-f', 'state=closed');
@@ -93,6 +89,7 @@ function protectMain({ endpoint, resource, name }) {
 }
 
 export function resetSubmissionRepository(repository, resetBranches) {
+  if (!isRepository(repository)) throw new Error('invalid submission repository for reset');
   const endpoint = `repos/${repository}`;
   if (githubApi(endpoint, '--jq', '.permissions.admin') !== 'true') {
     throw new Error(`starting a submission requires administrator access to ${repository}`);
@@ -120,52 +117,25 @@ function linkedBody(repository, issue, body) {
   return `${body.trimEnd()}\n\nCloses #${number}`;
 }
 
-export function publishParticipant({ plan, participant, session, prepared, reportCleanup }) {
-  const { repository, tip } = plan;
-  const { head } = prepared;
-  if (!isRepository(repository) || !isOid(head) || !isOid(tip)) throw new Error('invalid repository or prepared head');
-  const login = gh('api', '--hostname', 'github.com', 'user', '--jq', '.login');
-  if (!isAccount(login)) throw new Error('could not identify the authenticated GitHub account');
-  if (prepared.account && prepared.account.toLowerCase() !== login.toLowerCase()) {
-    throw new Error(`sign in with the GitHub account already recorded for this participant (${prepared.account})`);
-  }
-
-  const branch = participantBranch(participant);
-  const target = `github.com/${repository}`;
-  const [owner] = repository.split('/');
-  const existingPulls = listGitHubItems(`repos/${repository}/pulls`,
-    '-f', `head=${owner}:${branch}`, '-f', 'base=main', '-f', 'state=all');
-  const marker = `<!-- B2-2 plan ${tip} participant ${participant}${session ? ` session ${session}` : ''} -->`;
-  const issues = listGitHubItems(`repos/${repository}/issues`,
-    '-f', `creator=${login}`, '-f', 'state=all');
-  const previousIssue = issues.find((issue) => !issue.pull_request && issue.body?.includes(marker));
-  const matchingPulls = existingPulls.filter((pull) =>
-    pull.head.sha === head && (!session || pull.body?.includes(marker)));
-  const previousPull = matchingPulls.find((pull) => pull.merged_at) ?? matchingPulls[0];
-  if (previousPull?.merged_at) {
-    return progressRecord(repository, { ...prepared, account: login,
-      issue: prepared.issue ?? previousIssue?.html_url, pullRequest: previousPull.html_url });
-  }
-  const retry = prepared.issue || prepared.pullRequest || previousIssue || previousPull;
-  if (!retry && existingPulls.some((pull) => pull.state === 'open')) {
-    throw new Error('an open PR already uses this branch for a different commit');
-  }
+export function publishParticipant({ plan, participant, head }) {
+  const { repository } = plan;
+  if (!isRepository(repository) || !isOid(head)) throw new Error('invalid repository or prepared head');
   if (githubApi(`repos/${repository}`, '--jq', '.permissions.push') !== 'true') {
-    throw new Error(`GitHub account ${login} needs write access to ${repository} to publish ${branch}`);
+    throw new Error(`the signed-in GitHub account needs write access to ${repository}`);
   }
-  if (retry) {
-    reportCleanup(closeOpenRepositoryWork(repository));
-    prepared = { head, account: prepared.account };
-  }
+  const branch = participantBranch(participant);
   pushParticipant(repository, branch, head);
+  const target = `github.com/${repository}`;
   const title = `B2-2 participant ${participant} submission`;
   const issue = gh('issue', 'create', '--repo', target,
-    `--title=${title}`, `--body=Track the assigned B2-2 changes for review.\n\n${marker}`);
-  const record = progressRecord(repository, { ...prepared, account: login, issue });
-  const body = linkedBody(repository, record.issue,
-    `## What\nApply the assigned B2-2 contribution commits.\n\n## Why\nReview the assigned work before merging into main.\n\n## How to verify\nInspect the changed files and run the relevant B2-2 checks.\n\n${marker}`);
-  const pullRequest = gh('pr', 'create', '--repo', target, '--base', 'main',
-    '--head', branch,
-    `--title=${title}`, `--body=${body}`);
-  return progressRecord(repository, { ...record, pullRequest });
+    `--title=${title}`, '--body=Track the assigned B2-2 changes for review.');
+  const body = linkedBody(repository, issue,
+    '## What\nApply the assigned B2-2 contribution commits.\n\n## Why\nReview the assigned work before merging into main.\n\n## How to verify\nInspect the changed files and run the relevant B2-2 checks.');
+  try {
+    const pullRequest = gh('pr', 'create', '--repo', target, '--base', 'main', '--head', branch,
+      `--title=${title}`, `--body=${body}`);
+    return { issue, pullRequest: pullRequestLink(repository, pullRequest) };
+  } catch (error) {
+    throw new Error(`issue created at ${issue}, but the PR step failed: ${error.message}`, { cause: error });
+  }
 }

@@ -1,14 +1,13 @@
 import { networkInterfaces } from 'node:os';
-import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
-  checkoutPrefix, fetchSubmissionPlan, gitDirectory, participantCheckout, planBase,
+  checkoutPrefix, fetchSubmissionPlan, participantCheckout, planBase,
   planCommits, prepareBranch, requireNoGitOperation, resetRemoteBranches, resolveCommit,
   selectTodo, withCourseworkPlan,
 } from '../src/submission-git.mjs';
-import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
+import { isRepository, rolesFor } from '../src/submission-plan.mjs';
 import { publishParticipant, resetSubmissionRepository, teamRepository } from '../src/submission-process.mjs';
-import { coordinator, listen, withStateLock } from '../src/submission-sync.mjs';
+import { joinCoordinator, listen } from '../src/submission-sync.mjs';
 
 const defaultPort = 8212;
 const usage = `Usage:
@@ -53,58 +52,22 @@ async function start(repository, teamSize) {
   for (const host of new Set(hosts)) console.log(`Team URL: http://${host}:${boundPort}`);
 }
 
-function showPublication(record) {
-  if (record.issue) console.log(`Issue: ${record.issue}`);
-  console.log(`PR: ${record.pullRequest}`);
-}
-
 async function joinSession(url, local) {
-  const client = coordinator(url, { gitDirectory: gitDirectory(), register: true });
-  const { participant, plan, progress, session } = await client.join();
-  let prepared = progress[participant];
+  const { participant, plan, session } = await joinCoordinator(url);
   console.log(`Joined as participant ${participant}.`);
-  if (prepared?.pullRequest) return showPublication(prepared);
-  if (local && prepared) return;
-
-  const cwd = participantCheckout(plan.repository, session, !prepared);
+  const cwd = participantCheckout(plan.repository, session, participant);
   if (cwd) console.log(`Participant checkout: ${cwd}`);
-  const onto = prepared ? null : fetchSubmissionPlan(plan, cwd ?? undefined);
+  const onto = fetchSubmissionPlan(plan, cwd ?? undefined);
   if (cwd) process.chdir(cwd);
-  if (!prepared) {
-    const result = prepareBranch(plan, participant, onto);
-    if (!result) return console.log('No annotated commits assigned to this participant.');
-    prepared = { head: result.head };
-    console.log(`Prepared ${result.branch} at ${result.head}.`);
-    try {
-      await client.record(prepared);
-    } catch (error) {
-      throw new Error(`branch is ready locally but sync failed: ${error.message}`);
-    }
-  }
+  const result = prepareBranch(plan, participant, onto);
+  if (!result) return console.log('No annotated commits assigned to this participant.');
+  const { branch, head } = result;
+  console.log(`Prepared ${branch} at ${head}.`);
   if (local) return;
 
-  requireNoGitOperation();
-  return withStateLock(join(gitDirectory(), 'b2-2-publication'), async () => {
-    const current = await client.status();
-    if (current.session !== session) throw new Error('the coordinator restarted; run join again for the new session');
-    const latest = current.progress[participant];
-    if (latest?.pullRequest) return showPublication(latest);
-    const branch = participantBranch(participant);
-    if (resolveCommit(`refs/heads/${branch}`) !== latest?.head) {
-      throw new Error('local branch differs from the recorded head; inspect the participant checkout before retrying');
-    }
-    console.log(`Publishing ${branch} to ${plan.repository}.`);
-    const record = publishParticipant({
-      plan, participant, session, prepared: latest,
-      reportCleanup: ({ pulls, issues }) => console.log(`Closed ${pulls} PR(s) and ${issues} issue(s) in ${plan.repository}.`),
-    });
-    showPublication(record);
-    try {
-      await client.record(record);
-    } catch (error) {
-      throw new Error(`GitHub publication succeeded, but the coordinator could not record the links: ${error.message}`);
-    }
-  });
+  console.log(`Publishing ${branch} to ${plan.repository}.`);
+  const publication = publishParticipant({ plan, participant, head });
+  console.log(`Issue: ${publication.issue}\nPR: ${publication.pullRequest}`);
 }
 
 async function main([command, ...args]) {

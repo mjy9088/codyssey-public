@@ -31,22 +31,19 @@ export function checkoutPrefix() {
   return git('rev-parse', '--show-prefix').trim();
 }
 
-export function gitDirectory() {
-  return git('rev-parse', '--absolute-git-dir').trim();
-}
-
 export function pushParticipant(repository, branch, head) {
   const ref = `refs/heads/${branch}`;
   runGit([...credential, 'push', '--no-follow-tags', '--', githubRemote(repository), `${head}:${ref}`]);
 }
 
-export function participantCheckout(repository, session, initialize = false) {
+export function participantCheckout(repository, session, participant) {
   if (checkoutPrefix() !== 'coursework/B2-2/') return null;
   if (!isRepository(repository)) throw new Error('coordinator plan has an invalid GitHub repository');
   if (session !== undefined && !/^[0-9a-f]{16}$/.test(session)) throw new Error('invalid coordinator session');
-  const cwd = resolve('artifacts', 'b2-2', 'checkouts', repository.toLowerCase() + (session ? `-${session}` : ''));
+  if (!Number.isInteger(participant) || participant < 2 || participant > 5) throw new Error('invalid participant number');
+  const cwd = resolve('artifacts', 'b2-2', 'checkouts',
+    repository.toLowerCase() + (session ? `-${session}` : ''), `participant-${participant}`);
   if (!existsSync(join(cwd, '.git'))) {
-    if (!initialize) throw new Error('run join to create the participant checkout first');
     runGit(['init', '-q', '-b', 'main', '--', cwd]);
   }
   return cwd;
