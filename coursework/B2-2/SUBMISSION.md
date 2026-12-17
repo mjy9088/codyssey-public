@@ -103,8 +103,11 @@ After a failed or aborted rebase, `join` can retry an existing participant branc
 at the original plan. If the branch has other commits, inspect it before retrying or record its
 completed head manually. Once the local head is ready, `join` pushes the participant branch,
 creates a tracking issue and opens a PR against `main` using the signed-in `gh` account.
-The PR closes its linked issue when merged. Existing GitHub records for the same contribution
-are reused on retry. Use `just submit join "$server" --local` to prepare locally before publishing.
+The PR closes its linked issue when merged. If `join` detects an earlier publication for this
+participant, it closes every open PR and issue in the team repository before publishing a fresh
+pair. This repository-wide cleanup requires an administrator account and preserves discussion
+history. A merged submission is returned as-is. HTTP retries for writing coordinator progress
+resend the same record. Use `just submit join "$server" --local` to prepare locally without publishing.
 
 Inspect the commits and run the team's checks before explicitly publishing to your fork. Substitute
 your own branch number; the fork must have the same repository name as the team repository.

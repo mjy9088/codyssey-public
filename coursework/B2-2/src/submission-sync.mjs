@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { linkSync, mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname, join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { progressRecord } from './submission-plan.mjs';
 
 export function withStateInitialization(path, initialize) {
@@ -142,16 +143,30 @@ export function coordinator(address, { gitDirectory, register = false, statePath
   }
   const token = statePath ? readState(statePath).tokens[1] : registrationCredential(gitDirectory, url.origin, register);
   async function request(method, path, record) {
-    const response = await fetch(new URL(path, url), {
-      method,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: record ? JSON.stringify(record) : undefined,
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(`coordinator ${response.status}: ${data.error}`);
-    return data;
+    for (let attempt = 0; ; attempt++) {
+      let response;
+      let body;
+      try {
+        response = await fetch(new URL(path, url), {
+          method,
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Connection: 'close' },
+          body: record ? JSON.stringify(record) : undefined,
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        });
+        body = await response.text();
+      } catch (error) {
+        if (attempt === 2) {
+          const detail = error.cause?.code ?? error.message;
+          throw new Error(`coordinator ${method} ${path} at ${url.origin} failed after 3 attempts (${detail})`, { cause: error });
+        }
+        await delay(100 * (attempt + 1));
+        continue;
+      }
+      const data = JSON.parse(body);
+      if (!response.ok) throw new Error(`coordinator ${response.status}: ${data.error}`);
+      return data;
+    }
   }
   return {
     join: () => request('POST', '/join'),

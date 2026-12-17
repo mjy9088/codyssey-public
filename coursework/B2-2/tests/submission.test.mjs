@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile as execFileCallback, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -9,10 +10,33 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { rolesFor } from '../src/submission-plan.mjs';
+import { coordinator } from '../src/submission-sync.mjs';
 
 const execFile = promisify(execFileCallback);
 const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
 const gitAdapter = new URL('../src/submission-git.mjs', import.meta.url).href;
+
+test('coordinator sync retries a dropped response without changing the record', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'b2-2-sync-'));
+  const records = [];
+  const server = createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk.toString();
+    records.push(JSON.parse(body));
+    if (records.length === 1) request.socket.destroy();
+    else response.end(body);
+  });
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const client = coordinator(`http://127.0.0.1:${server.address().port}`, { gitDirectory: dir, register: true });
+  const record = { head: 'a'.repeat(40), pullRequest: 'https://github.com/example/fixture/pull/2' };
+  assert.deepEqual(await client.record(record), record);
+  assert.deepEqual(records, [record, record]);
+});
 
 test('delegation keeps all four role slots assigned exactly once', () => {
   assert.deepEqual(rolesFor(3, 2), [2, 4]);
@@ -122,7 +146,7 @@ async function server(t, { dir, env }) {
   ]);
 }
 
-test('join publishes an issue and PR and reuses the issue after a failed PR request', { timeout: 30_000 }, async (t) => {
+test('joining again closes all open repository work before publishing a new pair', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
   const { dir, env, git, run, commit } = f;
   const base = commit('base.txt', 'base', 'Submission base');
@@ -140,27 +164,49 @@ test('join publishes an issue and PR and reuses the issue after a failed PR requ
   mkdirSync(join(dir, 'bin'));
   env.PATH = join(dir, 'bin') + delimiter + env.PATH;
   env.FIXTURE_GH_STATE = join(dir, 'github.json');
+  env.FIXTURE_HEAD = git('rev-parse', 'HEAD');
   writeFileSync(join(dir, 'bin', 'gh'), String.raw`#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
 const path = process.env.FIXTURE_GH_STATE;
-const state = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path)) : { issues: [], failures: 0 };
+const state = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path)) : {
+  issues: [{ number: 1, state: 'open' }],
+  pulls: [{ number: 1, state: 'open', head: { sha: 'unrelated' } }],
+  failures: 0
+};
 const repo = 'https://github.com/example/fixture';
 function save() { fs.writeFileSync(path, JSON.stringify(state)); }
 if (args.includes('user')) console.log('fixture-member');
 else if (args.includes('repos/example/fixture') && args.includes('.default_branch')) console.log('main');
+else if (args.includes('repos/example/fixture') && args.includes('.permissions.admin')) {
+  console.log(process.env.FIXTURE_DENY_ADMIN ? 'false' : 'true');
+}
 else if (args.includes('repos/example/fixture/rulesets') && args.includes('POST')) {
   state.ruleset = { ...JSON.parse(fs.readFileSync(0, 'utf8')), id: 42, source: 'example/fixture' };
   save();
 } else if (args.includes('repos/example/fixture/rulesets')) {
   console.log(JSON.stringify([state.ruleset ? [state.ruleset] : []]));
 } else if (args.includes('repos/example/fixture/rulesets/42')) console.log(JSON.stringify(state.ruleset));
-else if (args.includes('repos/example/fixture/pulls')) console.log('[[]]');
+else if (args.includes('repos/example/fixture/pulls')) {
+  const pulls = args.some((arg) => arg.startsWith('head='))
+    ? state.pulls.filter((pull) => pull.head.sha === process.env.FIXTURE_HEAD)
+    : state.pulls.filter((pull) => pull.state === 'open');
+  console.log(JSON.stringify([pulls]));
+}
 else if (args.includes('repos/fixture-member/fixture')) console.log('example/fixture');
 else if (args[0] === 'repo' && args[1] === 'fork') {}
-else if (args.includes('repos/example/fixture/issues')) console.log(JSON.stringify([state.issues]));
+else if (args.includes('repos/example/fixture/issues')) {
+  const issues = args.includes('state=open') ? state.issues.filter((issue) => issue.state === 'open') : state.issues;
+  console.log(JSON.stringify([issues]));
+}
+else if (args.includes('PATCH')) {
+  const [, , , collection, number] = args.find((arg) => arg.startsWith('repos/example/fixture/')).split('/');
+  state[collection].find((item) => item.number === Number(number)).state = 'closed';
+  save();
+}
 else if (args[0] === 'issue' && args[1] === 'create') {
-  const issue = { html_url: repo + '/issues/1', body: args.find((arg) => arg.startsWith('--body=')).slice(7) };
+  const number = state.issues.length + 1;
+  const issue = { number, state: 'open', html_url: repo + '/issues/' + number, body: args.find((arg) => arg.startsWith('--body=')).slice(7) };
   state.issues.push(issue);
   save();
   console.log(issue.html_url);
@@ -170,8 +216,12 @@ else if (args[0] === 'issue' && args[1] === 'create') {
     save();
     process.exit(1);
   }
-  if (!args.some((arg) => arg.split('\n').includes('Closes #1'))) process.exit(2);
-  console.log(repo + '/pull/1');
+  if (!args.some((arg) => arg.split('\n').includes('Closes #' + state.issues.at(-1).number))) process.exit(2);
+  const number = state.pulls.length + 1;
+  const pull = { number, state: 'open', html_url: repo + '/pull/' + number, head: { sha: process.env.FIXTURE_HEAD } };
+  state.pulls.push(pull);
+  save();
+  console.log(pull.html_url);
 } else process.exit(2);
 `, { mode: 0o700 });
 
@@ -180,12 +230,20 @@ else if (args[0] === 'issue' && args[1] === 'create') {
     'const { protectMain } = await import(process.argv[1]); protectMain("example/fixture"); protectMain("example/fixture");',
     adapter], { cwd: dir, env });
   await assert.rejects(run('join', url), /pr create/);
+  env.FIXTURE_DENY_ADMIN = '1';
+  await assert.rejects(run('join', url), /requires administrator access/);
+  const denied = JSON.parse(readFileSync(env.FIXTURE_GH_STATE, 'utf8'));
+  assert.deepEqual(denied.issues.map(({ state }) => state), ['open', 'open']);
+  assert.deepEqual(denied.pulls.map(({ state }) => state), ['open']);
+  delete env.FIXTURE_DENY_ADMIN;
   const { stdout } = await run('join', url);
-  assert.match(stdout, /Issue: https:\/\/github.com\/example\/fixture\/issues\/1/);
-  assert.match(stdout, /PR: https:\/\/github.com\/example\/fixture\/pull\/1/);
-  await run('join', url);
+  assert.match(stdout, /Closed 1 PR\(s\) and 2 issue\(s\)/);
+  assert.match(stdout, /Issue: https:\/\/github.com\/example\/fixture\/issues\/3/);
+  assert.match(stdout, /PR: https:\/\/github.com\/example\/fixture\/pull\/2/);
+  assert.match((await run('join', url)).stdout, /Closed 1 PR\(s\) and 1 issue\(s\)/);
   const github = JSON.parse(readFileSync(env.FIXTURE_GH_STATE, 'utf8'));
-  assert.equal(github.issues.length, 1);
+  assert.deepEqual(github.issues.map(({ state }) => state), ['closed', 'closed', 'closed', 'open']);
+  assert.deepEqual(github.pulls.map(({ state }) => state), ['closed', 'closed', 'open']);
   assert.deepEqual(github.ruleset.conditions.ref_name, { include: ['refs/heads/main'], exclude: [] });
   assert.deepEqual(github.ruleset.bypass_actors, []);
   assert.equal(github.ruleset.enforcement, 'active');
@@ -193,7 +251,7 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   assert.equal(github.ruleset.rules[0].parameters.required_approving_review_count, 1);
   const status = JSON.parse((await run('status', '--server', url)).stdout);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/b2-2/participant-2'), status.progress[2].head);
-  assert.equal(status.progress[2].pullRequest, 'https://github.com/example/fixture/pull/1');
+  assert.equal(status.progress[2].pullRequest, 'https://github.com/example/fixture/pull/3');
 });
 
 test('join fetches the named submission repository into a separate monorepo checkout', { timeout: 30_000 }, async (t) => {

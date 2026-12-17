@@ -25,6 +25,7 @@ const usage = `Usage: just submit <command> [options]
 Join assigns participant numbers in connection order. Serve binds to 0.0.0.0.
 Join prepares and publishes the branch, issue, and PR using your gh account.
 Use --local to prepare and record the branch without publishing it.
+Repeating a publication closes existing open PRs and issues in the team repository (admin only).
 Export writes the index to stdout. See SUBMISSION.md for the complete workflow.`;
 
 const commands = {
@@ -138,11 +139,7 @@ async function main([command, ...args]) {
     const { participant, plan, progress } = status;
     let prepared = progress[participant];
     console.log(`Joined as participant ${participant}.`);
-    if (prepared?.pullRequest) {
-      console.log(`PR: ${prepared.pullRequest}`);
-      if (prepared.issue) console.log(`Issue: ${prepared.issue}`);
-      return;
-    }
+    if (values.local && prepared) return;
     const cwd = participantCheckout(plan.repository, !prepared);
     if (cwd) console.log(`Participant checkout: ${cwd}`);
     const onto = prepared ? null : fetchSubmissionPlan(plan, cwd ?? undefined);
@@ -155,10 +152,16 @@ async function main([command, ...args]) {
       throw new Error('local branch differs from the recorded head; inspect it and use record to sync the intended commit');
     }
     console.log(`Publishing ${branch} to ${plan.repository}.`);
-    const record = withStateInitialization(join(gitDirectory(), 'b2-2-publication'),
-      () => publishParticipant({ plan, participant, prepared }));
+    const record = withStateInitialization(join(gitDirectory(), 'b2-2-publication'), () => publishParticipant({
+      plan, participant, prepared,
+      reportCleanup: ({ pulls, issues }) => console.log(`Closed ${pulls} PR(s) and ${issues} issue(s) in ${plan.repository}.`),
+    }));
     console.log(`Issue: ${record.issue}\nPR: ${record.pullRequest}`);
-    await client.record(record);
+    try {
+      await client.record(record);
+    } catch (error) {
+      throw new Error(`GitHub publication succeeded, but the coordinator could not record the links: ${error.message}`);
+    }
     return;
   }
   const values = options(command, args);
