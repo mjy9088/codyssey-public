@@ -1,11 +1,33 @@
 {
   "baselineCommit": "Initialize text normalization project",
-  "roleCommit": "test: add normalization case for participant {participant}",
-  "issueTitle": "Cover text normalization case {participant}",
-  "issueBody": "Add an input and expected result that exercise whitespace and case normalization.",
-  "pullTitle": "Test text normalization case {participant}",
-  "pullBody": "Add a normalization fixture for participant {participant}. Run the tests with `node --test`.",
   "approvalBody": "Reviewed \"{title}\".",
   "caseInput": "  Sample\t TEXT   {participant}  ",
-  "caseExpected": "sample text {participant}"
+  "caseExpected": "sample text {participant}",
+  "planCommit": "Collect independent submission branches",
+  "work": [
+    {
+      "id": "changelog",
+      "roleCommit": "docs: update the changelog for participant {participant}",
+      "issueTitle": "Document normalization behavior ({participant})",
+      "issueBody": "Describe one aspect of normalization in the changelog.",
+      "pullTitle": "Update the changelog ({participant})",
+      "pullBody": "Document the normalization behavior in the changelog."
+    },
+    {
+      "id": "examples",
+      "roleCommit": "docs: reorganize examples for participant {participant}",
+      "issueTitle": "Maintain normalization examples ({participant})",
+      "issueBody": "Improve how readers discover normalization examples.",
+      "pullTitle": "Maintain normalization examples ({participant})",
+      "pullBody": "Reorganize or expand the normalization examples."
+    },
+    {
+      "id": "tests",
+      "roleCommit": "test: add normalization case for participant {participant}",
+      "issueTitle": "Cover text normalization case {participant}",
+      "issueBody": "Add an input and expected result that exercise whitespace and case normalization.",
+      "pullTitle": "Test text normalization case {participant}",
+      "pullBody": "Add a normalization fixture for participant {participant}. Run the tests with `node --test`."
+    }
+  ]
 }

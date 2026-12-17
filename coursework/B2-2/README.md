@@ -23,3 +23,16 @@ therefore explain the required handoff, but contain no invented people, PR URLs 
 claims. Normally do not commit run transcripts or reports: use ignored/CI artifacts and rerunnable
 checks. Only add the minimum real required record after review. The lab's synthetic history is not
 acceptable as evidence of human collaboration.
+
+## Team submission workflow
+
+Run `just submit start OWNER/REPO 5` as participant 1. The start command resets
+the target repository. Each other team member runs `just submit join URL`
+with their own GitHub account and write access to the target repository. Work
+begins when all participants have joined.
+
+Each participant publishes separate changelog, examples, and test branches.
+Each branch has a linked issue and PR, and the coordinator assigns each review
+to a peer. After the CLI reports completion, use the PRs to merge the work.
+Follow the submitted project's `docs/conflict-resolution.md` to reproduce and
+record the changelog and examples conflicts before merging the affected PRs.

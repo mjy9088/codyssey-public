@@ -14,7 +14,7 @@ const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url))
 const gitAdapter = new URL('../src/submission-git.mjs', import.meta.url).href;
 const githubAdapter = new URL('../src/submission-process.mjs', import.meta.url).href;
 
-test('reset and two joins work with an already configured Git and gh environment', { timeout: 30_000 }, async (t) => {
+test('five participants publish, cross-review and create two conflicting PR pairs', { timeout: 60_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'b2-2-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, 'source');
@@ -101,13 +101,12 @@ else if (args[1] === 'view') {
   if (!args.includes('github.com/example/team')) process.exit(2);
   const list = args[0] === 'issue' ? state.issues : state.pulls;
   const number = list.length + 1;
-  const record = { number, state: 'open' };
+  const record = { number, state: 'open', login: process.env.MOCK_GITHUB_LOGIN };
   if (args[0] === 'pr') {
     record.pull_request = {};
     record.head = args[args.indexOf('--head') + 1];
     record.title = args[args.indexOf('--title') + 1];
     record.body = args[args.indexOf('--body') + 1];
-    record.login = process.env.MOCK_GITHUB_LOGIN;
     record.oid = String(number).repeat(40);
   }
   list.push(record);
@@ -131,7 +130,7 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   const reset = () => execFile(process.execPath, ['--input-type=module', '-e', `
     const { resetSubmission } = await import(process.argv[1]);
     const { closeOpenWork, resetProtectedMain } = await import(process.argv[2]);
-    const plan = resetSubmission('example/team', 3, (pushMain) => resetProtectedMain('example/team', pushMain));
+    const plan = resetSubmission('example/team', 5, (pushMain) => resetProtectedMain('example/team', pushMain));
     closeOpenWork(plan.repository);
     console.log(JSON.stringify(plan));
   `, gitAdapter, githubAdapter], { cwd: project, env });
@@ -144,63 +143,76 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   assert.equal(rejected.rulesets.find((rule) => rule.name === 'B2-2 PR-only main').enforcement, 'active');
   git('--git-dir', remote, 'config', '--unset', 'receive.denyNonFastForwards');
 
-  const { stdout } = await reset();
-  const plan = JSON.parse(stdout);
-  assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'),
-    'refs/heads/main\nrefs/heads/submission-plan');
+  const coordinator = execFile(process.execPath, [cli, 'start', 'example/team', '5'], {
+    cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: 'author-1' },
+  });
+  t.after(() => coordinator.child.kill());
+  const ready = new Promise((resolve) => {
+    let stdout = '';
+    coordinator.child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+      if (stdout.includes('http://127.0.0.1:8212')) resolve('http://127.0.0.1:8212');
+    });
+  });
+  const url = await Promise.race([ready, coordinator]);
   assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'main'),
-    'README.md\ncases\ntext.mjs\ntext.test.mjs');
-  assert.equal(git('--git-dir', remote, 'log', '-2', '--format=%(trailers:key=Role,valueonly)', 'submission-plan'),
-    'participant-3\n\nparticipant-2');
+    'README.md\ncases\nchangelog.md\ndocs\ntext.mjs\ntext.test.mjs');
   git('fetch', '-q', remote, 'main', 'submission-plan');
-  let parent = git('--git-dir', remote, 'rev-parse', 'main');
-  for (const role of [2, 3]) {
-    const tree = git('--git-dir', remote, 'rev-parse', `submission-plan~${3 - role}^{tree}`);
-    parent = git('commit-tree', tree, '-p', parent, '-m', 'Rewrite subject', '-m', `Role: participant-${role}`);
-  }
-  git('push', '-q', remote, `+${parent}:submission-plan`);
+  const base = git('--git-dir', remote, 'rev-parse', 'main');
+  const parents = git('--git-dir', remote, 'show', '-s', '--format=%P', 'submission-plan').split(' ');
+  assert.equal(parents.length, 15);
+  const original = parents[0];
+  parents[0] = git('commit-tree', `${original}^{tree}`, '-p', base, '-m', 'Rewrite subject',
+    '-m', 'Role: participant-1\nWork: changelog');
+  const tip = git('commit-tree', `${base}^{tree}`, ...parents.flatMap((oid) => ['-p', oid]), '-m', 'Rewrite plan');
+  git('push', '-q', remote, `+${tip}:submission-plan`);
 
-  const server = await listen(() => plan, 0);
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const url = `http://127.0.0.1:${server.address().port}`;
   const run = (login) => execFile(process.execPath, [cli, 'join', url], {
     cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: login },
   });
-  const closed = once(server, 'close');
-  const first = run('author-one');
-  await Promise.race([once(first.child.stdout, 'data'), first]);
-  const [a, b] = await Promise.all([first, run('author-two')]);
-  assert.match(a.stdout, /\/pull\/2/);
-  assert.match(a.stdout, /\/pull\/3#pullrequestreview-1/);
-  assert.doesNotMatch(a.stdout, /Approve PR/);
-  assert.match(b.stdout, /\/pull\/3/);
-  assert.match(b.stdout, /\/pull\/2#pullrequestreview-1/);
-  assert.doesNotMatch(b.stdout, /Approve PR/);
-  const summary = /Submission workflow finished \(6\/6\)\. Reviews approved: 2; skipped: 0\./;
-  assert.match(a.stdout, summary);
-  assert.match(b.stdout, summary);
-  assert.equal(server.listening, false);
-  await closed;
+  const joins = [];
+  for (let participant = 2; participant <= 5; participant++) {
+    const child = run(`author-${participant}`);
+    t.after(() => child.child.kill());
+    joins.push(child);
+    await Promise.race([once(child.child.stdout, 'data'), child]);
+  }
+  const results = await Promise.all([coordinator, ...joins]);
+  for (const { stdout } of results) {
+    assert.match(stdout, /Submission workflow finished \(45\/45\)\. Reviews approved: 15; skipped: 0\./);
+    assert.doesNotMatch(stdout, /Approve PR/);
+  }
   await assert.rejects(run('late'), /ECONNREFUSED/);
 
-  assert.equal(git('--git-dir', remote, 'ls-tree', '-r', '--name-only', 'feature/participant-2'),
-    'README.md\ncases/baseline.json\ncases/participant-2.json\ntext.mjs\ntext.test.mjs');
-  assert.equal(git('--git-dir', remote, 'ls-tree', '-r', '--name-only', 'feature/participant-3'),
-    'README.md\ncases/baseline.json\ncases/participant-3.json\ntext.mjs\ntext.test.mjs');
+  git('fetch', '-q', remote, '+refs/heads/feature/*:refs/remotes/fixture/feature/*');
+  assert.equal(git('rev-parse', 'refs/remotes/fixture/feature/participant-1/changelog'), parents[0]);
+  for (const [work, first, second, path] of [
+    ['changelog', 1, 2, 'changelog.md'],
+    ['examples', 3, 4, 'docs/examples.md'],
+  ]) {
+    git('switch', '--detach', `refs/remotes/fixture/feature/participant-${second}/${work}`);
+    assert.throws(() => git('merge', '--no-edit', `refs/remotes/fixture/feature/participant-${first}/${work}`));
+    assert.equal(git('diff', '--name-only', '--diff-filter=U'), path);
+    git('merge', '--abort');
+  }
 
-  await execFile(process.execPath, ['--input-type=module', '-e', `
-    import assert from 'node:assert/strict';
-    const { inspectPeerPull } = await import(process.argv[1]);
-    assert.equal(inspectPeerPull('example/team', 2), null);
-  `, githubAdapter], { cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: 'author-one' } });
   const github = JSON.parse(readFileSync(state, 'utf8'));
-  assert.deepEqual(github.reviewEvents, [{
-    number: 3, login: 'author-one',
-    fields: ['event=APPROVE', `commit_id=${'3'.repeat(40)}`, 'body=Reviewed "Test text normalization case 3".'],
-  }, {
-    number: 2, login: 'author-two',
-    fields: ['event=APPROVE', `commit_id=${'2'.repeat(40)}`, 'body=Reviewed "Test text normalization case 2".'],
-  }]);
+  assert.equal(github.issues.length, 16);
+  assert.equal(github.pulls.length, 16);
+  assert.equal(github.reviewEvents.length, 15);
+  for (let participant = 1; participant <= 5; participant++) {
+    const login = `author-${participant}`;
+    const pulls = github.pulls.filter((pull) => pull.login === login);
+    assert.deepEqual(pulls.map(({ head }) => head), ['changelog', 'examples', 'tests']
+      .map((work) => `feature/participant-${participant}/${work}`));
+    const reviews = github.reviewEvents.filter((event) => event.login === login);
+    assert.equal(reviews.length, 3);
+    for (const event of reviews) {
+      const pull = github.pulls.find(({ number }) => number === event.number);
+      assert.notEqual(pull.login, login);
+      assert.ok(event.fields.includes(`commit_id=${pull.oid}`));
+    }
+  }
   assert.deepEqual(github.ruleChanges, ['delete 10', 'create', 'delete 13', 'create']);
   assert.deepEqual(github.rulesets.find((rule) => rule.id === 11),
     { id: 11, name: 'Unrelated rule', source: 'example/team', enforcement: 'active' });
@@ -211,57 +223,35 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   assert.equal(mainRule.rules[0].parameters.required_approving_review_count, 1);
   assert.equal(github.issues[0].state, 'closed');
   assert.equal(github.pulls[0].state, 'closed');
-  assert.deepEqual(github.pulls.slice(1).map(({ head, body }) => [head, body]), [
-    ['feature/participant-2', 'Add a normalization fixture for participant 2. Run the tests with `node --test`.\n\nCloses #2'],
-    ['feature/participant-3', 'Add a normalization fixture for participant 3. Run the tests with `node --test`.\n\nCloses #3'],
-  ]);
+  assert.equal(new Set(github.pulls.slice(1).map(({ body }) => body.match(/Closes #(\d+)$/)?.[1])).size, 15);
+  for (const pull of github.pulls.slice(1)) {
+    const issueNumber = Number(pull.body.match(/Closes #(\d+)$/)?.[1]);
+    assert.equal(github.issues.find(({ number }) => number === issueNumber)?.login, pull.login);
+  }
 });
 
-test('coordinator reviews the single contributor when the team has two members', async (t) => {
-  const events = [];
+test('two participants review each other and receive the same progress', async (t) => {
   const hostProgress = [];
   const clientProgress = [];
-  const server = await listen(() => ({ repository: 'example/team', members: 1, metadata: {} }), 0, (_repository, pull) => {
-    events.push(['coordinator review', pull]);
-    return 'approved';
-  }, (event) => hostProgress.push(event));
+  const reviews = [];
+  const execute = (participant) => (task) => {
+    if (task.kind === 'issue') return 10 + participant;
+    if (task.kind === 'pull') return 20 + participant;
+    if (task.kind === 'review') {
+      reviews.push([participant, task.number]);
+      return 'approved';
+    }
+  };
+  const metadata = { work: [{ id: 'tests' }] };
+  const server = await listen(() => ({ repository: 'example/team', members: 1, metadata }), 0,
+    execute(1), (event) => hostProgress.push(event));
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  await joinCoordinator(`http://127.0.0.1:${server.address().port}`, (task) => {
-    events.push([task.kind, task.participant ?? task.number]);
-    if (task.kind === 'issue') return 4;
-    if (task.kind === 'pull') return 5;
-  }, (event) => clientProgress.push(event));
-  assert.deepEqual(events, [['assigned', 2], ['issue', undefined], ['pull', 4], ['coordinator review', 5]]);
-  assert.deepEqual(clientProgress, hostProgress);
-  assert.deepEqual(hostProgress.filter(({ state }) => state === 'running')
-    .map(({ phase, participant }) => [phase, participant]), [['issue', 2], ['pull', 2], ['review', 1]]);
+  const closed = once(server, 'close');
+  await joinCoordinator(`http://127.0.0.1:${server.address().port}`, execute(2), (event) => clientProgress.push(event));
+  await closed;
+  assert.deepEqual(reviews, [[1, 22], [2, 21]]);
+  assert.deepEqual(clientProgress, hostProgress.slice(hostProgress.findIndex(({ state }) => state === 'waiting')));
   assert.deepEqual(hostProgress.at(-1), {
-    kind: 'progress', state: 'done', completed: 3, total: 3, approved: 1, skipped: 0,
+    kind: 'progress', state: 'done', completed: 6, total: 6, approved: 2, skipped: 0,
   });
-});
-
-test('the coordinator schedules issue, PR, and peer approval across four contributors', async (t) => {
-  const events = [];
-  const server = await listen(() => ({ repository: 'example/team', members: 4, metadata: {} }), 0);
-  t.after(() => new Promise((resolve) => server.close(resolve)));
-  const url = `http://127.0.0.1:${server.address().port}`;
-  await Promise.all(Array.from({ length: 4 }, () => {
-    let participant;
-    return joinCoordinator(url, (task) => {
-      if (task.kind === 'assigned') {
-        participant = task.participant;
-        return;
-      }
-      events.push([task.kind, participant, task.number]);
-      if (task.kind === 'issue') return 100 + participant;
-      if (task.kind === 'pull') return 200 + participant;
-    });
-  }));
-  assert.deepEqual(events, [
-    ['issue', 2, undefined], ['pull', 2, 102],
-    ['issue', 3, undefined], ['pull', 3, 103],
-    ['issue', 4, undefined], ['pull', 4, 104],
-    ['issue', 5, undefined], ['pull', 5, 105],
-    ['review', 2, 203], ['review', 3, 204], ['review', 4, 205], ['review', 5, 202],
-  ]);
 });

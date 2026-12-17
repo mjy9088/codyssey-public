@@ -15,7 +15,7 @@ async function review(repository, number, metadata) {
 
 const stageNames = { issue: 'Issue', pull: 'PR', review: 'Review' };
 
-function showProgress({ state, completed, total, approved, skipped, phase, participant, outcome }) {
+function showProgress({ state, completed, total, approved, skipped, phase, participant, work, outcome }) {
   const count = `${completed}/${total}`;
   if (state === 'done') {
     console.log(`Submission workflow finished (${count}). Reviews approved: ${approved}; skipped: ${skipped}.`);
@@ -24,29 +24,30 @@ function showProgress({ state, completed, total, approved, skipped, phase, parti
     process.exitCode = 1;
   } else {
     const actor = participant === 1 ? 'coordinator' : `participant ${participant}`;
-    console.log(`[${count}] ${stageNames[phase]} · ${actor} · ${outcome ?? state}`);
+    console.log(`[${count}] ${stageNames[phase]} · ${work} · ${actor} · ${outcome ?? state}`);
   }
+}
+
+function executeTask(task, { repository, participant, metadata }) {
+  if (task.kind === 'review') return review(repository, task.number, metadata);
+
+  const work = metadata.work.find(({ id }) => id === task.work);
+  const url = task.kind === 'issue'
+    ? openIssue(repository, participant, work)
+    : openPull(repository, participant, publishBranch(repository, participant, work.id), task.number, work);
+  console.log(url);
+  return Number(new URL(url).pathname.split('/').at(-1));
 }
 
 async function participate(address) {
   let assignment;
-  let branch;
-  await joinCoordinator(address, async (task) => {
+  await joinCoordinator(address, (task) => {
     if (task.kind === 'assigned') {
       assignment = task;
       console.log(`Joined as participant ${task.participant}.`);
-      branch = publishBranch(task);
       return;
     }
-
-    const { repository, participant, metadata } = assignment;
-    if (task.kind === 'review') return review(repository, task.number, metadata);
-
-    const url = task.kind === 'issue'
-      ? openIssue(repository, participant, metadata)
-      : openPull(repository, participant, branch, task.number, metadata);
-    console.log(url);
-    return Number(new URL(url).pathname.split('/').at(-1));
+    return executeTask(task, assignment);
   }, showProgress);
 }
 
@@ -59,7 +60,7 @@ try {
       const plan = resetSubmission(target, Number(count), (pushMain) => resetProtectedMain(target, pushMain));
       closeOpenWork(target);
       return plan;
-    }, 8212, review, showProgress);
+    }, 8212, executeTask, showProgress);
     console.log(`http://127.0.0.1:${server.address().port}`);
   } else if (command === 'join' && target && count === undefined) {
     await participate(target);

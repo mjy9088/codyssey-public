@@ -31,18 +31,50 @@ export function resetSubmission(repository, teamSize, resetMain) {
     git(cwd, 'fetch', '--no-tags', root, source);
     git(cwd, 'read-tree', `${source}:${templateRoot}/project`);
     const base = git(cwd, 'commit-tree', git(cwd, 'write-tree'), '-m', metadata.baselineCommit);
-    let tip = base;
-    for (let participant = 2; participant <= teamSize; participant++) {
-      const values = { participant };
-      const content = JSON.stringify({
-        input: render(metadata.caseInput, values),
-        expected: render(metadata.caseExpected, values),
-      }, null, 2) + '\n';
-      const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, encoding: 'utf8', input: content }).trim();
-      git(cwd, 'update-index', '--add', '--cacheinfo', `100644,${oid},cases/participant-${participant}.json`);
-      tip = git(cwd, 'commit-tree', git(cwd, 'write-tree'), '-p', tip,
-        '-m', render(metadata.roleCommit, values), '-m', `Role: participant-${participant}`);
+    const parents = [];
+    const examplesOwner = teamSize >= 4 ? 3 : 1;
+    for (const work of metadata.work) {
+      for (let participant = 1; participant <= teamSize; participant++) {
+        git(cwd, 'read-tree', base);
+        const values = { participant };
+        let path;
+        let content;
+        if (work.id === 'changelog') {
+          path = 'changelog.md';
+          const changelog = git(cwd, 'show', `${base}:${path}`);
+          if (participant <= 2) {
+            const note = participant === 1 ? 'Trim leading and trailing whitespace.' : 'Convert text to lowercase.';
+            content = changelog.replace('Describe the normalization behavior here.', note) + '\n';
+          } else {
+            path = `docs/changelog-notes/participant-${participant}.md`;
+            content = `# Unreleased note ${participant}\n\nCollapse runs of internal whitespace.\n`;
+          }
+        } else if (work.id === 'examples') {
+          path = 'docs/examples.md';
+          if (participant === examplesOwner) {
+            git(cwd, 'update-index', '--force-remove', '--', path);
+          } else if (participant === examplesOwner + 1) {
+            content = git(cwd, 'show', `${base}:${path}`) + '\n\n`"Mixed CASE"` becomes `"mixed case"`.\n';
+          } else {
+            path = `docs/examples/participant-${participant}.md`;
+            content = `# Example ${participant}\n\n\`" Note ${participant} "\` becomes \`"note ${participant}"\`.\n`;
+          }
+        } else {
+          path = `cases/participant-${participant}.json`;
+          content = JSON.stringify({
+            input: render(metadata.caseInput, values),
+            expected: render(metadata.caseExpected, values),
+          }, null, 2) + '\n';
+        }
+        if (content !== undefined) {
+          const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, encoding: 'utf8', input: content }).trim();
+          git(cwd, 'update-index', '--add', '--cacheinfo', `100644,${oid},${path}`);
+        }
+        parents.push('-p', git(cwd, 'commit-tree', git(cwd, 'write-tree'), '-p', base,
+          '-m', render(work.roleCommit, values), '-m', `Role: participant-${participant}\nWork: ${work.id}`));
+      }
     }
+    const tip = git(cwd, 'commit-tree', `${base}^{tree}`, ...parents, '-m', metadata.planCommit);
 
     const remote = remoteUrl(repository);
     const heads = git(cwd, 'ls-remote', '--heads', remote);
@@ -54,17 +86,17 @@ export function resetSubmission(repository, teamSize, resetMain) {
   });
 }
 
-export function publishBranch({ repository, participant }) {
-  const branch = `feature/participant-${participant}`;
+export function publishBranch(repository, participant, work) {
+  const branch = `feature/participant-${participant}/${work}`;
   const remote = remoteUrl(repository);
   return withCheckout((cwd) => {
-    git(cwd, 'fetch', '--no-tags', remote, `${mainRef}:refs/remotes/submission/main`, `${planRef}:${trackingPlan}`);
-    const entries = git(cwd, 'log', '-z', '--format=%H%x00%(trailers:key=Role,valueonly,unfold)', trackingPlan).split('\0');
-    const commits = entries.filter((value, index) => index % 2 === 0 && entries[index + 1]?.trim() === `participant-${participant}`);
-    if (commits.length !== 1) throw new Error(`expected one plan commit for participant ${participant}`);
-    git(cwd, 'switch', '-c', branch, 'refs/remotes/submission/main');
-    git(cwd, 'cherry-pick', commits[0]);
-    git(cwd, 'push', remote, `HEAD:refs/heads/${branch}`);
+    git(cwd, 'fetch', '--no-tags', remote, `${planRef}:${trackingPlan}`);
+    const entries = git(cwd, 'log', '-z', '--format=%H%x00%(trailers:key=Role,valueonly,unfold)%x00%(trailers:key=Work,valueonly,unfold)',
+      trackingPlan).split('\0');
+    const commits = entries.filter((_, index) => index % 3 === 0
+      && entries[index + 1]?.trim() === `participant-${participant}` && entries[index + 2]?.trim() === work);
+    if (commits.length !== 1) throw new Error(`expected one plan commit for participant ${participant} (${work})`);
+    git(cwd, 'push', remote, `${commits[0]}:refs/heads/${branch}`);
     return branch;
   });
 }

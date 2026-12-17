@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 
 const frame = (value) => JSON.stringify(value) + '\n';
 
-export function listen(initialize, port, reviewSolo, report = () => {}) {
+export function listen(initialize, port, executeCoordinator, report = () => {}) {
   let plan;
   let tasks;
   let cursor = 0;
@@ -12,17 +12,17 @@ export function listen(initialize, port, reviewSolo, report = () => {}) {
   let latest;
   let approved = 0;
   let skipped = 0;
-  const clients = [];
+  const clients = [{ work: new Map() }];
 
   function progress(state, task, outcome) {
     latest = {
       kind: 'progress', state, completed: cursor, total: tasks.length, approved, skipped,
-      ...(task && { phase: task.kind, participant: task.index === -1 ? 1 : task.index + 2 }),
+      ...(task && { phase: task.kind, participant: task.index + 1, work: task.work }),
       ...(outcome && { outcome }),
     };
     report(latest);
     for (const { response } of clients) {
-      if (!response.destroyed) response.write(frame(latest));
+      if (response && !response.destroyed) response.write(frame(latest));
     }
   }
 
@@ -31,7 +31,7 @@ export function listen(initialize, port, reviewSolo, report = () => {}) {
     finished = true;
     progress(error ? 'failed' : 'done', tasks[cursor]);
     for (const { response } of clients) {
-      if (!response.destroyed) response.end(frame(error ? { error } : { kind: 'done' }));
+      if (response && !response.destroyed) response.end(frame(error ? { error } : { kind: 'done' }));
     }
     server.close();
   }
@@ -49,27 +49,42 @@ export function listen(initialize, port, reviewSolo, report = () => {}) {
     dispatch();
   }
 
+  function complete(task, result) {
+    if (task.kind !== 'review') {
+      if (!Number.isSafeInteger(result) || result < 1) {
+        return finish(`invalid ${task.kind} number from participant ${task.index + 1}`);
+      }
+      const work = clients[task.index].work;
+      work.set(task.work, { ...work.get(task.work), [task.kind]: result });
+    }
+    advance(task, result);
+  }
+
   function dispatch() {
     if (finished || dispatched) return;
     const task = tasks[cursor];
     if (!task) return finish();
-    const client = clients[task.index];
-    if (task.index !== -1 && !client) {
-      progress('waiting', task);
+    if (clients.length <= plan.members) {
+      progress('waiting', { ...task, index: clients.length });
       return;
     }
+    const client = clients[task.index];
     dispatched = true;
     progress('running', task);
-    if (task.index === -1) {
-      Promise.resolve().then(() => reviewSolo(plan.repository, clients[task.peer].pull, plan.metadata))
-        .then((result) => { if (!finished) advance(task, result); },
-          (error) => finish(`coordinator review: ${error.message}`));
+    const message = {
+      kind: task.kind,
+      work: task.work,
+      number: task.kind === 'review'
+        ? clients[task.peer].work.get(task.work).pull
+        : client.work.get(task.work)?.issue,
+    };
+    if (task.index === 0) {
+      Promise.resolve().then(() => executeCoordinator(message, { ...plan, participant: 1 }))
+        .then((result) => { if (!finished) complete(task, result); },
+          (error) => finish(`coordinator ${task.kind}: ${error.message}`));
       return;
     }
-    client.response.write(frame({
-      kind: task.kind,
-      number: task.kind === 'review' ? clients[task.peer].pull : client.issue,
-    }));
+    client.response.write(frame(message));
   }
 
   const server = createServer({ requestTimeout: 0 }, (input, response) => {
@@ -81,16 +96,16 @@ export function listen(initialize, port, reviewSolo, report = () => {}) {
       response.writeHead(503).end('coordinator plan is unavailable');
       return;
     }
-    if (finished || clients.length >= plan.members) {
+    if (finished || clients.length > plan.members) {
       response.writeHead(409).end('all team member slots are taken');
       return;
     }
 
     const index = clients.length;
-    const client = { response };
+    const client = { response, work: new Map() };
     response.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
     response.write(frame({
-      kind: 'assigned', repository: plan.repository, participant: index + 2, metadata: plan.metadata,
+      kind: 'assigned', repository: plan.repository, participant: index + 1, metadata: plan.metadata,
     }));
     if (latest) response.write(frame(latest));
     clients.push(client);
@@ -99,24 +114,18 @@ export function listen(initialize, port, reviewSolo, report = () => {}) {
       if (finished) return;
       try {
         const result = JSON.parse(line);
-        if (result.error) return finish(`participant ${index + 2}: ${result.error}`);
+        if (result.error) return finish(`participant ${index + 1}: ${result.error}`);
         const task = tasks[cursor];
         if (!dispatched || task.index !== index || task.kind !== result.kind) {
-          return finish(`unexpected submission result from participant ${index + 2}`);
+          return finish(`unexpected submission result from participant ${index + 1}`);
         }
-        if (task.kind !== 'review') {
-          if (!Number.isSafeInteger(result.number) || result.number < 1) {
-            return finish(`invalid ${task.kind} number from participant ${index + 2}`);
-          }
-          client[task.kind] = result.number;
-        }
-        advance(task, result.outcome);
+        complete(task, task.kind === 'review' ? result.outcome : result.number);
       } catch {
-        finish(`invalid submission result from participant ${index + 2}`);
+        finish(`invalid submission result from participant ${index + 1}`);
       }
     });
     response.once('close', () => {
-      if (!finished) finish(`participant ${index + 2} disconnected before the submission finished`);
+      if (!finished) finish(`participant ${index + 1} disconnected before the submission finished`);
     });
     dispatch();
   });
@@ -126,12 +135,13 @@ export function listen(initialize, port, reviewSolo, report = () => {}) {
     server.listen(port, '0.0.0.0', () => {
       try {
         plan = initialize();
-        const members = Array.from({ length: plan.members }, (_, index) => index);
-        tasks = members.flatMap((index) => [
-          { kind: 'issue', index }, { kind: 'pull', index },
-        ]).concat(plan.members === 1 ? [{ kind: 'review', index: -1, peer: 0 }] : members.map((index) => ({
-          kind: 'review', index, peer: (index + 1) % plan.members,
-        })));
+        const participants = Array.from({ length: plan.members + 1 }, (_, index) => index);
+        tasks = plan.metadata.work.flatMap(({ id }, round) => participants.flatMap((index) => [
+          { kind: 'issue', index, work: id }, { kind: 'pull', index, work: id },
+        ]).concat(participants.map((index) => ({
+          kind: 'review', index, work: id,
+          peer: (index + 1 + round % plan.members) % participants.length,
+        }))));
         dispatch();
         resolve(server);
       } catch (error) {
