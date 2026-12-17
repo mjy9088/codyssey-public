@@ -57,6 +57,8 @@ The coordinator needs permission to manage repository rulesets. `start` requires
 default branch and installs the **B2-2 PR-only main** ruleset with one required approval and an
 empty bypass list. Review and merge participant work through its GitHub PR.
 Restarting with the saved state reuses the plan and progress without publishing again.
+Participant 1 runs `start` in the foreground and leaves it running while others join or record
+evidence. Stop it with Ctrl+C when the team finishes. `join` is a one-shot command.
 Share the same plain coordinator URL with the team. If several addresses are printed, choose
 one the team can reach. Keep the state file at `artifacts/b2-2/state.json` out of Git and run
 one server per state file. The server binds to all IPv4 interfaces on `0.0.0.0`.
@@ -105,11 +107,12 @@ completed head manually. Once the local head is ready, `join` pushes the partici
 the shared team repository,
 creates a tracking issue and opens a PR against `main` using the signed-in `gh` account.
 Each participant needs write access to that repository.
-The PR closes its linked issue when merged. If `join` detects an earlier publication for this
-participant, it closes every open PR and issue in the team repository before publishing a fresh
-pair. This repository-wide cleanup requires an administrator account and preserves discussion
-history. A merged submission is returned as-is. HTTP retries for writing coordinator progress
-resend the same record. Use `just submit join "$server" --local` to prepare locally without publishing.
+The PR closes its linked issue when merged. Once the coordinator records the PR, a repeated
+`join` prints the saved links. If the coordinator has no recorded PR and `join` finds a previous
+unmerged publication, it closes every open PR and issue in the team repository before publishing
+a fresh pair. This cleanup requires an administrator account and preserves discussion history.
+HTTP retries for writing coordinator progress resend the same record. Use
+`just submit join "$server" --local` to prepare locally without publishing.
 
 For manual publication, inspect the commits, run the team's checks, and push your feature branch
 to the same team repository. Substitute the team repository and your participant number:

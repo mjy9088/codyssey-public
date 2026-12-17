@@ -146,7 +146,7 @@ async function server(t, { dir, env }) {
   ]);
 }
 
-test('joining again closes all open repository work before publishing a new pair', { timeout: 30_000 }, async (t) => {
+test('retry closes open work after an incomplete publication and preserves a recorded pair', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
   const { dir, env, git, run, commit } = f;
   const base = commit('base.txt', 'base', 'Submission base');
@@ -246,10 +246,15 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   assert.match(stdout, /Closed 1 PR\(s\) and 2 issue\(s\)/);
   assert.match(stdout, /Issue: https:\/\/github.com\/example\/fixture\/issues\/3/);
   assert.match(stdout, /PR: https:\/\/github.com\/example\/fixture\/pull\/2/);
-  assert.match((await run('join', url)).stdout, /Closed 1 PR\(s\) and 1 issue\(s\)/);
-  const github = JSON.parse(readFileSync(env.FIXTURE_GH_STATE, 'utf8'));
-  assert.deepEqual(github.issues.map(({ state }) => state), ['closed', 'closed', 'closed', 'open']);
-  assert.deepEqual(github.pulls.map(({ state }) => state), ['closed', 'closed', 'open']);
+  const published = readFileSync(env.FIXTURE_GH_STATE, 'utf8');
+  const repeated = (await run('join', url)).stdout;
+  assert.match(repeated, /Issue: https:\/\/github.com\/example\/fixture\/issues\/3/);
+  assert.match(repeated, /PR: https:\/\/github.com\/example\/fixture\/pull\/2/);
+  assert.doesNotMatch(repeated, /Publishing|Closed/);
+  assert.equal(readFileSync(env.FIXTURE_GH_STATE, 'utf8'), published);
+  const github = JSON.parse(published);
+  assert.deepEqual(github.issues.map(({ state }) => state), ['closed', 'closed', 'open']);
+  assert.deepEqual(github.pulls.map(({ state }) => state), ['closed', 'open']);
   assert.deepEqual(github.ruleset.conditions.ref_name, { include: ['refs/heads/main'], exclude: [] });
   assert.deepEqual(github.ruleset.bypass_actors, []);
   assert.equal(github.ruleset.enforcement, 'active');
@@ -258,7 +263,7 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   const status = JSON.parse((await run('status', '--server', url)).stdout);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/b2-2/participant-2'), status.progress[2].head);
   assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads/main'), '');
-  assert.equal(status.progress[2].pullRequest, 'https://github.com/example/fixture/pull/3');
+  assert.equal(status.progress[2].pullRequest, 'https://github.com/example/fixture/pull/2');
 });
 
 test('join fetches the named submission repository into a separate monorepo checkout', { timeout: 30_000 }, async (t) => {

@@ -5,12 +5,12 @@ import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { progressRecord } from './submission-plan.mjs';
 
-export function withStateInitialization(path, initialize) {
+export async function withStateLock(path, operation) {
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   const lock = `${path}.lock`;
   mkdirSync(lock, { mode: 0o700 });
   try {
-    return initialize();
+    return await operation();
   } finally {
     rmdirSync(lock);
   }

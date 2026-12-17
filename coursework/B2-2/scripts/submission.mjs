@@ -6,7 +6,7 @@ import { captureHistory, checkoutPrefix, fetchSubmissionPlan, gitDirectory, part
 import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
 import { createPullRequest, protectMain, publishParticipant, teamRepository } from '../src/submission-process.mjs';
 import { renderSubmission } from '../src/submission-report.mjs';
-import { coordinator, initializeState, listen, readState, withStateInitialization } from '../src/submission-sync.mjs';
+import { coordinator, initializeState, listen, readState, withStateLock } from '../src/submission-sync.mjs';
 
 const statePath = 'artifacts/b2-2/state.json';
 const defaultPort = 8212;
@@ -25,7 +25,7 @@ const usage = `Usage: just submit <command> [options]
 Join assigns participant numbers in connection order. Serve binds to 0.0.0.0.
 Join prepares and publishes the branch, issue, and PR using your gh account.
 Use --local to prepare and record the branch without publishing it.
-Repeating a publication closes existing open PRs and issues in the team repository (admin only).
+Retrying an unrecorded publication closes existing open PRs and issues in the team repository (admin only).
 Export writes the index to stdout. See SUBMISSION.md for the complete workflow.`;
 
 const commands = {
@@ -71,7 +71,7 @@ async function start(repository, teamSize) {
     throw new Error('submission repository must be <github-owner>/<github-repo>');
   }
   rolesFor(teamSize, 1);
-  withStateInitialization(statePath, () => initializeSession(repository, teamSize));
+  await withStateLock(statePath, () => initializeSession(repository, teamSize));
   protectMain(readState(statePath).plan.repository);
   await serve(statePath, defaultPort);
 }
@@ -122,6 +122,11 @@ async function prepare(client, status, participant, onto) {
   return { head };
 }
 
+function showPublication(record) {
+  if (record.issue) console.log(`Issue: ${record.issue}`);
+  console.log(`PR: ${record.pullRequest}`);
+}
+
 async function main([command, ...args]) {
   if (!command || command === '--help') return console.log(usage);
   if (command === '_select') return selectTodo(args[0], JSON.parse(process.env.B2_PICKS));
@@ -139,6 +144,7 @@ async function main([command, ...args]) {
     const { participant, plan, progress } = status;
     let prepared = progress[participant];
     console.log(`Joined as participant ${participant}.`);
+    if (prepared?.pullRequest) return showPublication(prepared);
     if (values.local && prepared) return;
     const cwd = participantCheckout(plan.repository, !prepared);
     if (cwd) console.log(`Participant checkout: ${cwd}`);
@@ -147,22 +153,25 @@ async function main([command, ...args]) {
     prepared ??= await prepare(client, status, participant, onto);
     if (!prepared || values.local) return;
     requireNoGitOperation();
-    const branch = participantBranch(participant);
-    if (resolveCommit(`refs/heads/${branch}`) !== prepared.head) {
-      throw new Error('local branch differs from the recorded head; inspect it and use record to sync the intended commit');
-    }
-    console.log(`Publishing ${branch} to ${plan.repository}.`);
-    const record = withStateInitialization(join(gitDirectory(), 'b2-2-publication'), () => publishParticipant({
-      plan, participant, prepared,
-      reportCleanup: ({ pulls, issues }) => console.log(`Closed ${pulls} PR(s) and ${issues} issue(s) in ${plan.repository}.`),
-    }));
-    console.log(`Issue: ${record.issue}\nPR: ${record.pullRequest}`);
-    try {
-      await client.record(record);
-    } catch (error) {
-      throw new Error(`GitHub publication succeeded, but the coordinator could not record the links: ${error.message}`);
-    }
-    return;
+    return withStateLock(join(gitDirectory(), 'b2-2-publication'), async () => {
+      const latest = (await client.status()).progress[participant];
+      if (latest?.pullRequest) return showPublication(latest);
+      const branch = participantBranch(participant);
+      if (resolveCommit(`refs/heads/${branch}`) !== latest?.head) {
+        throw new Error('local branch differs from the recorded head; inspect it and use record to sync the intended commit');
+      }
+      console.log(`Publishing ${branch} to ${plan.repository}.`);
+      const record = publishParticipant({
+        plan, participant, prepared: latest,
+        reportCleanup: ({ pulls, issues }) => console.log(`Closed ${pulls} PR(s) and ${issues} issue(s) in ${plan.repository}.`),
+      });
+      showPublication(record);
+      try {
+        await client.record(record);
+      } catch (error) {
+        throw new Error(`GitHub publication succeeded, but the coordinator could not record the links: ${error.message}`);
+      }
+    });
   }
   const values = options(command, args);
   const get = (name) => required(values, name);
