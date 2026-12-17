@@ -56,12 +56,11 @@ and keep participant work on separate branches. Keep the command running while p
 The coordinator needs permission to manage repository rulesets. `start` requires `main` as the
 default branch and installs the **B2-2 PR-only main** ruleset with one required approval and an
 empty bypass list. Review and merge participant work through its GitHub PR.
-Restarting with the saved state reuses the plan and progress without publishing again.
 Participant 1 runs `start` in the foreground and leaves it running while others join or record
-evidence. Stop it with Ctrl+C when the team finishes. `join` is a one-shot command.
+evidence. Each run creates a fresh session, with participant assignments and progress in memory.
+Export the evidence before stopping with Ctrl+C. `join` is a one-shot command.
 Share the same plain coordinator URL with the team. If several addresses are printed, choose
-one the team can reach. Keep the state file at `artifacts/b2-2/state.json` out of Git and run
-one server per state file. The server binds to all IPv4 interfaces on `0.0.0.0`.
+one the team can reach. The server binds to all IPv4 interfaces on `0.0.0.0`.
 Anyone who can reach the server can claim an available slot. Use a trusted network for direct
 HTTP connections. With an SSH tunnel (`ssh -N -L 8212:127.0.0.1:8212 coordinator-host`),
 use `http://127.0.0.1:8212`.
@@ -132,8 +131,10 @@ contributions, create a separate issue and open a PR with a closing reference su
 Each participant records their actual GitHub login, contribution head, team issue, PR, and
 substantive review and response links. `--review` is repeatable. `record` replaces your entry;
 include any links you want to keep. `status` shows synchronized progress, not proof of reviews or merges.
-Participant 1 uses the loopback URL and supplies `--state artifacts/b2-2/state.json` to
-`status` or `record` to act as coordinator.
+Participant 1 uses the loopback URL and supplies the private key printed by `start` with
+`--admin-key` to `status`, `record`, or `export`. Keep the key within the coordinator's session.
+The lower-level `init` and `serve --state` commands can use an explicit plan file, and `serve`
+keeps new registrations and records in memory.
 
 ```sh
 just submit record --server "$server" --head "$contribution_sha" \
@@ -141,19 +142,20 @@ just submit record --server "$server" --head "$contribution_sha" \
   --review "$review_url" --review "$response_url"
 ```
 
-Participant 1 fetches and pins the actual team history after the merges. Use commit-pinned file
-links or PR discussion permalinks for the genuine conflict and troubleshooting records:
+Participant 1 fetches and pins the actual team history after the merges. Before stopping the
+coordinator, export the current evidence. Use commit-pinned file links or PR discussion permalinks
+for the genuine conflict and troubleshooting records. Paste the private key at the `read` prompt:
 
 ```sh
-just submit export --state artifacts/b2-2/state.json --history "$history_sha" \
+IFS= read -r coordinator_key
+just submit export --server http://127.0.0.1:8212 --admin-key "$coordinator_key" --history "$history_sha" \
   --conflict "$conflict_url" --troubleshooting "$troubleshooting_url" \
   > artifacts/b2-2/submission.md
 ```
 
-When using `B2_2_WORKTREE` to export from the submission clone, pass the absolute path to the
-coordinator state file created under the monorepo's `coursework/B2-2/artifacts/`.
+Use `B2_2_WORKTREE` if the Git objects for the merged history are in a separate submission clone.
 
-The same saved progress and history SHA produce the same Markdown index and Git graph. Missing
+The same progress and history SHA produce the same Markdown index and Git graph. Missing
 records leave the index marked Draft. The CLI checks link shape, not their contents or merge
 status; confirm those directly before hand-in. Only the minimum real submission evidence is an
 exception to the repo's no-run-transcripts rule. Never submit synthetic actors or placeholder links.

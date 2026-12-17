@@ -116,10 +116,13 @@ test('monorepo projection publishes role commits rooted in submission main', asy
   commit('other-course.txt', 'out of scope', 'Unrelated source');
   env.GIT_CONFIG_GLOBAL = join(dir, 'gitconfig');
   git('config', '--global', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
-  const { stdout } = await execFile(process.execPath, ['--input-type=module', '-e',
+  const publish = () => execFile(process.execPath, ['--input-type=module', '-e',
     'const { publishCourseworkPlan } = await import(process.argv[1]); console.log(JSON.stringify(publishCourseworkPlan("example/fixture")));',
     gitAdapter], { cwd: join(dir, 'coursework/B2-2'), env });
+  const { stdout } = await publish();
   const plan = JSON.parse(stdout);
+  env.GIT_AUTHOR_DATE = env.GIT_COMMITTER_DATE = '2026-02-01T00:00:00+0000';
+  assert.deepEqual(JSON.parse((await publish()).stdout), plan);
   const remoteGit = (...args) => git('--git-dir', remote, ...args);
   assert.equal(plan.base, base);
   assert.deepEqual(plan.commits.map(({ role }) => role), [2, 3]);
@@ -304,6 +307,8 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   const updated = commit('upstream.txt', 'upstream', 'Advance target');
   git('update-ref', 'refs/remotes/upstream/main', updated);
   await run('init', ...settings, '--base', base, '--plan', 'plan');
+  const configPath = join(dir, 'state.json');
+  const configuration = readFileSync(configPath, 'utf8');
   const url = await server(t, f);
   const client = ['--server', url];
   await assert.rejects(run('status', ...client), /join this coordinator/);
@@ -331,7 +336,6 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   const full = await request('/join', 'POST', 'b'.repeat(64));
   assert.equal(full.status, 409);
   assert.match((await full.json()).error, /all team member slots/);
-  const { registrations } = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
   const head = git('rev-parse', 'HEAD');
   assert.equal(git('rev-parse', 'HEAD~2'), updated);
   assert.equal(git('log', '--format=%s', `${updated}..HEAD`), 'Slot four\nSlot two');
@@ -343,7 +347,7 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   const snapshot = JSON.parse((await run('status', ...client)).stdout);
   assert.equal(snapshot.progress[2].head, head);
   assert.deepEqual(snapshot.plan.commits.filter(({ role }) => [2, 4].includes(role)).map(({ oid }) => oid), [role2, role4]);
-  assert.ok(!JSON.stringify(snapshot).includes(registrations[2]));
+  assert.ok(!JSON.stringify(snapshot).includes(thirdCredential));
   assert.equal(git('remote'), '');
 
   const repo = 'https://github.com/example/fixture';
@@ -353,13 +357,13 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   const record = (account, n, ...opts) => run('record', ...client, '--head', head, '--account', account,
     '--issue', `${repo}/issues/${n}`, '--pr', `${repo}/pull/${n}`, '--review', review, ...opts);
   await record('fixture-two', 2);
-  const render = (...args) => run('export', '--state', 'state.json', '--history', head, ...args);
+  const render = (...args) => run('export', ...client, '--history', head, ...args);
   const first = (await render()).stdout;
   assert.match(first, /Draft/);
   assert.match(first, /https:\/\/github\.com\/example\/fixture\/pull\/2/);
   assert.match(first, /Slot four/);
   assert.equal((await render()).stdout, first);
-  assert.ok(!first.includes(registrations[2]));
+  assert.ok(!first.includes(thirdCredential));
   await record('fixture-one', 1, '--state', 'state.json');
   const thirdRecord = await request('/progress', 'PUT', thirdCredential, {
     head, account: 'fixture-three', issue: `${repo}/issues/3`,
@@ -370,6 +374,16 @@ test('selective rebase, authenticated progress, and deterministic submission', {
     '--troubleshooting', `${repo}/pull/3#issuecomment-124`);
   assert.doesNotMatch(complete, /Draft/);
   assert.match(complete, /GitHub account: @fixture-three/);
+  assert.equal(readFileSync(configPath, 'utf8'), configuration);
+  const newSession = await server(t, f);
+  const adminKey = JSON.parse(configuration).tokens[1];
+  const fresh = JSON.parse((await run('status', '--server', newSession, '--admin-key', adminKey)).stdout);
+  assert.equal(fresh.participant, 1);
+  assert.deepEqual(fresh.progress, {});
+  const firstInFreshSession = await fetch(new URL('/join', newSession), {
+    method: 'POST', headers: { Authorization: `Bearer ${thirdCredential}` },
+  });
+  assert.equal((await firstInFreshSession.json()).participant, 2);
 });
 
 test('invalid trailers fail before state creation; conflicts never record success', { timeout: 30_000 }, async (t) => {

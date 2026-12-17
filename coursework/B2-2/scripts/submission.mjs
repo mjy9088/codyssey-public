@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -8,7 +8,6 @@ import { createPullRequest, protectMain, publishParticipant, teamRepository } fr
 import { renderSubmission } from '../src/submission-report.mjs';
 import { coordinator, initializeState, listen, readState, withStateLock } from '../src/submission-sync.mjs';
 
-const statePath = 'artifacts/b2-2/state.json';
 const defaultPort = 8212;
 
 const usage = `Usage: just submit <command> [options]
@@ -16,13 +15,14 @@ const usage = `Usage: just submit <command> [options]
   join    URL [--local]
   init    --state FILE --repo OWNER/REPO --team-size 3|4|5 --base REF --plan REF
   serve   --state FILE [--port PORT]
-  status  --server URL [--state FILE]
+  status  --server URL [--admin-key KEY]
   prepare --server URL --participant NUMBER --onto REF
   pr      --server URL --title TITLE --body BODY [--issue URL]
-  record  --server URL --head REF [--state FILE] [--account LOGIN] [--issue URL] [--pr URL] [--review URL ...]
-  export  --state FILE --history REF [--conflict URL] [--troubleshooting URL]
+  record  --server URL --head REF [--admin-key KEY] [--account LOGIN] [--issue URL] [--pr URL] [--review URL ...]
+  export  --server URL --history REF [--admin-key KEY] [--conflict URL] [--troubleshooting URL]
 
 Join assigns participant numbers in connection order. Serve binds to 0.0.0.0.
+Coordinator progress lives in memory for the current run. Export evidence before stopping.
 Join prepares and publishes the branch, issue, and PR using your gh account.
 Use --local to prepare and record the branch without publishing it.
 Retrying an unrecorded publication closes existing open PRs and issues in the team repository (admin only).
@@ -31,11 +31,11 @@ Export writes the index to stdout. See SUBMISSION.md for the complete workflow.`
 const commands = {
   init: ['state', 'repo', 'team-size', 'base', 'plan'],
   serve: ['state', 'port'],
-  status: ['server', 'state'],
+  status: ['server', 'state', 'admin-key'],
   prepare: ['server', 'participant', 'onto'],
   pr: ['server', 'title', 'body', 'issue'],
-  record: ['server', 'head', 'state', 'account', 'issue', 'pr', 'review'],
-  export: ['state', 'history', 'conflict', 'troubleshooting'],
+  record: ['server', 'head', 'state', 'admin-key', 'account', 'issue', 'pr', 'review'],
+  export: ['state', 'server', 'admin-key', 'history', 'conflict', 'troubleshooting'],
 };
 
 function options(command, args) {
@@ -55,8 +55,8 @@ function number(value, label) {
   return Number(value);
 }
 
-async function serve(path, port) {
-  const server = await listen(path, port);
+async function serve(initializePlan, port, adminKey) {
+  const server = await listen(initializePlan, port, adminKey);
   const boundPort = server.address().port;
   console.log(`http://127.0.0.1:${boundPort}`);
   const hosts = Object.values(networkInterfaces()).flat()
@@ -71,40 +71,32 @@ async function start(repository, teamSize) {
     throw new Error('submission repository must be <github-owner>/<github-repo>');
   }
   rolesFor(teamSize, 1);
-  await withStateLock(statePath, () => initializeSession(repository, teamSize));
-  protectMain(readState(statePath).plan.repository);
-  await serve(statePath, defaultPort);
+  const adminKey = randomBytes(32).toString('hex');
+  await serve(() => {
+    const plan = createPlan(repository, teamSize);
+    protectMain(plan.repository);
+    return plan;
+  }, defaultPort, adminKey);
+  console.log(`Private coordinator key for --admin-key: ${adminKey}`);
 }
 
-function initializeSession(repository, teamSize) {
-  if (existsSync(statePath)) {
-    const { plan } = readState(statePath);
-    if (plan.repository.toLowerCase() !== repository.toLowerCase()) {
-      throw new Error(`submission repository differs from the saved plan in ${statePath}`);
-    }
-    if (plan.teamSize !== teamSize) {
-      throw new Error(`team size differs from the saved plan in ${statePath}`);
-    }
-  } else {
-    requireNoGitOperation();
-    const prefix = checkoutPrefix();
-    if (prefix === 'coursework/B2-2/') {
-      const target = teamRepository(repository);
-      const plan = publishCourseworkPlan(target);
-      initializeState(statePath, { repository: target, teamSize, ...plan });
-      return;
-    }
-    if (prefix) throw new Error('run from coursework/B2-2 or the root of a standalone B2-2 team clone');
-    const tip = resolveCommit('HEAD');
-    const base = planBase(resolveCommit('refs/remotes/origin/main'), tip);
-    const commits = planCommits(base, tip);
-    if (!commits.length) {
-      throw new Error('check out a plan branch with at least one contribution commit carrying a B2-2-Role trailer since its merge base with origin/main; see SUBMISSION.md');
-    }
+function createPlan(repository, teamSize) {
+  requireNoGitOperation();
+  const prefix = checkoutPrefix();
+  if (prefix === 'coursework/B2-2/') {
     const target = teamRepository(repository);
-    publishPlan(target, tip);
-    initializeState(statePath, { repository: target, teamSize, base, tip, commits });
+    return { repository: target, teamSize, ...publishCourseworkPlan(target) };
   }
+  if (prefix) throw new Error('run from coursework/B2-2 or the root of a standalone B2-2 team clone');
+  const tip = resolveCommit('HEAD');
+  const base = planBase(resolveCommit('refs/remotes/origin/main'), tip);
+  const commits = planCommits(base, tip);
+  if (!commits.length) {
+    throw new Error('check out a plan branch with at least one contribution commit carrying a B2-2-Role trailer since its merge base with origin/main; see SUBMISSION.md');
+  }
+  const target = teamRepository(repository);
+  publishPlan(target, tip);
+  return { repository: target, teamSize, base, tip, commits };
 }
 
 async function prepare(client, status, participant, onto) {
@@ -175,8 +167,9 @@ async function main([command, ...args]) {
   }
   const values = options(command, args);
   const get = (name) => required(values, name);
-  const connect = () => coordinator(get('server'), values.state
-    ? { statePath: values.state }
+  const usesAdmin = values.state || values['admin-key'];
+  const connect = () => coordinator(get('server'), usesAdmin
+    ? { statePath: values.state, adminKey: values['admin-key'] }
     : { gitDirectory: gitDirectory() });
 
   switch (command) {
@@ -193,7 +186,8 @@ async function main([command, ...args]) {
     case 'serve': {
       const port = number(values.port ?? String(defaultPort), 'port');
       if (port > 65_535) throw new Error('--port must be between 0 and 65535');
-      await serve(get('state'), port);
+      const { plan, tokens } = readState(get('state'));
+      await serve(() => plan, port, tokens[1]);
       break;
     }
     case 'status':
@@ -234,7 +228,7 @@ async function main([command, ...args]) {
     }
     case 'record': {
       const client = connect();
-      if (!values.state && checkoutPrefix() === 'coursework/B2-2/') {
+      if (!usesAdmin && checkoutPrefix() === 'coursework/B2-2/') {
         const { plan } = await client.status();
         process.chdir(participantCheckout(plan.repository));
       }
@@ -247,7 +241,7 @@ async function main([command, ...args]) {
       break;
     }
     case 'export': {
-      const state = readState(get('state'));
+      const state = values.server ? await connect().status() : readState(get('state'));
       process.stdout.write(renderSubmission(state, captureHistory(state.plan.base, get('history')), values));
       break;
     }

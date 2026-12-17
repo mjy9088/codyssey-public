@@ -79,6 +79,7 @@ export function publishCourseworkPlan(repository) {
   const root = git('rev-parse', '--show-toplevel').trim();
   const source = resolveCommit('HEAD');
   const tree = `${source}:coursework/B2-2`;
+  const date = git('show', '-s', '--format=%cI', source).trim();
   const metadata = JSON.parse(git('show', `${tree}/submission-roles.json`));
   const paths = git('ls-tree', '-rz', '--full-tree', '--name-only', tree).split('\0').filter(Boolean);
   const assignments = new Map([2, 3, 4, 5].map((role) => [role, []]));
@@ -91,6 +92,9 @@ export function publishCourseworkPlan(repository) {
 
   const cwd = mkdtempSync(join(tmpdir(), 'b2-2-plan-'));
   const isolated = (...args) => runGit(args, { cwd }).stdout.trim();
+  const commit = (...args) => runGit(['commit-tree', ...args], {
+    cwd, env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date },
+  }).stdout.trim();
   try {
     isolated('init', '--quiet');
     const remote = githubRemote(repository);
@@ -103,7 +107,7 @@ export function publishCourseworkPlan(repository) {
       isolated(...credential, 'fetch', '--no-tags', remote, 'refs/heads/main');
       base = isolated('rev-parse', 'FETCH_HEAD');
     } else {
-      base = isolated('commit-tree', isolated('write-tree'), '-m', 'Initialize B2-2 submission');
+      base = commit(isolated('write-tree'), '-m', 'Initialize B2-2 submission');
     }
     isolated('fetch', '--no-tags', '--', root, source);
     isolated('read-tree', base);
@@ -115,7 +119,7 @@ export function publishCourseworkPlan(repository) {
       isolated('--literal-pathspecs', 'restore', '--staged', `--source=${tree}`, '--', ...files);
       const nextTree = isolated('write-tree');
       if (nextTree === previousTree) continue;
-      tip = isolated('commit-tree', nextTree, '-p', tip,
+      tip = commit(nextTree, '-p', tip,
         '-m', `Prepare B2-2 submission role ${role}`, '-m', `B2-2-Role: ${role}`);
       previousTree = nextTree;
       commits.push({ oid: tip, role });
