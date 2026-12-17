@@ -1,11 +1,17 @@
+import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { captureHistory, planCommits, prepareBranch, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
+import { captureHistory, planBase, planCommits, prepareBranch, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
 import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
-import { createPullRequest } from '../src/submission-process.mjs';
+import { createPullRequest, teamRepository } from '../src/submission-process.mjs';
 import { renderSubmission } from '../src/submission-report.mjs';
-import { coordinator, initializeState, listen, readState } from '../src/submission-sync.mjs';
+import { coordinator, initializeState, listen, readState, withStateInitialization } from '../src/submission-sync.mjs';
 
-const usage = `Usage: node scripts/submission.mjs <command> [options]
+const statePath = 'artifacts/b2-2/state.json';
+const defaultPort = 8212;
+
+const usage = `Usage: just submit <command> [options]
+  start   <github-owner>:<github-repo> <number>  (3, 4, or 5)
+  join    URL
   init    --state FILE --repo OWNER/REPO --team-size 3|4|5 --base REF --plan REF
   serve   --state FILE [--port PORT]
   status  --server URL
@@ -45,9 +51,72 @@ function number(value, label) {
   return Number(value);
 }
 
+async function serve(path, port) {
+  const server = await listen(path, port);
+  console.log(`http://127.0.0.1:${server.address().port}`);
+}
+
+async function start(target, teamSize) {
+  const parts = target.split(':');
+  const repository = parts.join('/');
+  if (parts.length !== 2 || !isRepository(repository)) {
+    throw new Error('submission repository must be <github-owner>:<github-repo>');
+  }
+  rolesFor(teamSize, 1);
+  withStateInitialization(statePath, () => initializeSession(repository, teamSize));
+  await serve(statePath, defaultPort);
+  console.log(`Share each participant's own token privately from ${statePath}.`);
+}
+
+function initializeSession(repository, teamSize) {
+  if (existsSync(statePath)) {
+    const { plan } = readState(statePath);
+    if (plan.repository.toLowerCase() !== repository.toLowerCase()) {
+      throw new Error(`submission repository differs from the saved plan in ${statePath}`);
+    }
+    if (plan.teamSize !== teamSize) {
+      throw new Error(`team size differs from the saved plan in ${statePath}`);
+    }
+  } else {
+    requireNoGitOperation();
+    const tip = resolveCommit('HEAD');
+    const base = planBase(resolveCommit('refs/remotes/origin/main'), tip);
+    const commits = planCommits(base, tip);
+    if (!commits.length) throw new Error('the current plan has no B2-2-Role commits since its merge base with origin/main');
+    const target = teamRepository(repository);
+    publishPlan(target, tip);
+    initializeState(statePath, { repository: target, teamSize, base, tip, commits });
+  }
+}
+
+async function prepare(client, status, participant, onto) {
+  if (participant !== status.participant) throw new Error('coordinator 403: token belongs to another participant');
+  if (status.progress[participant]?.pullRequest) throw new Error('evidence already recorded for this participant');
+  const result = prepareBranch(status.plan, participant, onto);
+  if (!result) return console.log('No annotated commits assigned to this participant.');
+  const { branch, head } = result;
+  console.log(`Prepared ${branch} at ${head}.`);
+  try {
+    await client.record({ head });
+  } catch (error) {
+    throw new Error(`branch is ready locally but sync failed: ${error.message}. Retry with record --head ${head}.`);
+  }
+}
+
 async function main([command, ...args]) {
   if (!command || command === '--help') return console.log(usage);
   if (command === '_select') return selectTodo(args[0], JSON.parse(process.env.B2_PICKS));
+  if (command === 'start') {
+    if (args.length !== 2) throw new Error('usage: just submit start <github-owner>:<github-repo> <number>');
+    return start(args[0], number(args[1], 'team-size'));
+  }
+  if (command === 'join') {
+    if (args.length !== 1) throw new Error('usage: just submit join URL');
+    const client = coordinator(args[0], process.env.B2_2_TOKEN);
+    const status = await client.status();
+    if (status.participant === 1) throw new Error('join requires a team member token (participants 2–5)');
+    return prepare(client, status, status.participant, 'refs/remotes/upstream/main');
+  }
   const values = options(command, args);
   const get = (name) => required(values, name);
   const connect = () => coordinator(get('server'), process.env.B2_2_TOKEN);
@@ -64,10 +133,9 @@ async function main([command, ...args]) {
       break;
     }
     case 'serve': {
-      const port = number(values.port ?? '8212', 'port');
+      const port = number(values.port ?? String(defaultPort), 'port');
       if (port > 65_535) throw new Error('--port must be between 0 and 65535');
-      const server = await listen(get('state'), port);
-      console.log(`http://127.0.0.1:${server.address().port}`);
+      await serve(get('state'), port);
       break;
     }
     case 'status':
@@ -75,19 +143,7 @@ async function main([command, ...args]) {
       break;
     case 'prepare': {
       const client = connect();
-      const status = await client.status();
-      const participant = number(get('participant'), 'participant');
-      if (participant !== status.participant) throw new Error('coordinator 403: token belongs to another participant');
-      if (status.progress[participant]?.pullRequest) throw new Error('evidence already recorded for this participant');
-      const result = prepareBranch(status.plan, participant, get('onto'));
-      if (!result) return console.log('No annotated commits assigned to this participant.');
-      const { branch, head } = result;
-      console.log(`Prepared ${branch} at ${head}.`);
-      try {
-        await client.record({ head });
-      } catch (error) {
-        throw new Error(`branch is ready locally but sync failed: ${error.message}. Retry with record --head ${head}.`);
-      }
+      await prepare(client, await client.status(), number(get('participant'), 'participant'), get('onto'));
       break;
     }
     case 'pr': {

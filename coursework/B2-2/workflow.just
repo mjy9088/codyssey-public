@@ -10,3 +10,8 @@ _run-demo:
 # Check the simulation, utility tests and documented collaboration contracts.
 _test-local: _run-demo
     sh verify/test-source-contract.sh .
+
+# Start or join a real-team submission; see SUBMISSION.md.
+[positional-arguments]
+submit *args:
+    @node scripts/submission.mjs "$@"

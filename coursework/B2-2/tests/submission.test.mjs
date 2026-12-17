@@ -12,6 +12,7 @@ import { rolesFor } from '../src/submission-plan.mjs';
 
 const execFile = promisify(execFileCallback);
 const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
+const gitAdapter = new URL('../src/submission-git.mjs', import.meta.url).href;
 
 test('delegation keeps all four role slots assigned exactly once', () => {
   assert.deepEqual(rolesFor(3, 2), [2, 4]);
@@ -58,6 +59,25 @@ function fixture(t) {
 
 const settings = ['--state', 'state.json', '--repo', 'example/fixture', '--team-size', '3'];
 
+test('plan publication replaces only the dedicated branch', async (t) => {
+  const { dir, env, git, commit } = fixture(t);
+  const remote = join(dir, 'remote.git');
+  git('init', '--bare', remote);
+  git('config', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
+  const base = commit('base.txt', 'base', 'Start');
+  git('push', remote, 'HEAD:refs/heads/main', 'HEAD:refs/heads/b2-2/submission-plan');
+  const old = commit('old.txt', 'old', 'Old plan');
+  git('push', remote, 'HEAD:refs/heads/b2-2/submission-plan');
+  git('switch', '-c', 'replacement', base);
+  const replacement = commit('new.txt', 'new', 'Replacement plan');
+  assert.notEqual(old, replacement);
+  await execFile(process.execPath, ['--input-type=module', '-e',
+    'const { publishPlan } = await import(process.argv[1]); publishPlan(process.argv[2], process.argv[3]);',
+    gitAdapter, 'example/fixture', replacement], { cwd: dir, env });
+  assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/b2-2/submission-plan'), replacement);
+  assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/main'), base);
+});
+
 async function server(t, { dir, env }) {
   const processHandle = spawn(process.execPath, [cli, 'serve', '--state', 'state.json', '--port', '0'], {
     cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'],
@@ -85,11 +105,14 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   const role4 = commit('four.txt', 'four', 'Slot four', 'B2-2-Role: 4');
   git('switch', 'main');
   const updated = commit('upstream.txt', 'upstream', 'Advance target');
+  git('update-ref', 'refs/remotes/upstream/main', updated);
   await run('init', ...settings, '--base', base, '--plan', 'plan');
   const url = await server(t, f);
   const client = ['--server', url];
   await assert.rejects(run('status', ...client), /B2_2_TOKEN/);
   const { tokens } = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
+  env.B2_2_TOKEN = tokens[1];
+  await assert.rejects(run('join', url), /team member token/);
   env.B2_2_TOKEN = tokens[3];
   await assert.rejects(run('prepare', ...client, '--participant', '2', '--onto', 'main'), /403/);
   assert.equal(git('branch', '--list', 'feature/b2-2/participant-2'), '');
@@ -98,7 +121,7 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   writeFileSync(join(dir, 'dirty.txt'), 'dirty');
   await assert.rejects(run('prepare', ...client, '--participant', '2', '--onto', 'main'), /clean/);
   rmSync(join(dir, 'dirty.txt'));
-  const { stdout } = await run('prepare', ...client, '--participant', '2', '--onto', 'main');
+  const { stdout } = await run('join', url);
   assert.match(stdout, /feature\/b2-2\/participant-2/);
   const head = git('rev-parse', 'HEAD');
   assert.equal(git('rev-parse', 'HEAD~2'), updated);

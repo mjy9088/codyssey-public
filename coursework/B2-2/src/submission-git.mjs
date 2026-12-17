@@ -18,6 +18,25 @@ export function resolveCommit(ref) {
   return git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
 }
 
+export function planBase(main, tip) {
+  const bases = git('merge-base', '--all', main, tip).trim();
+  if (!isOid(bases)) throw new Error('the plan must have a single merge base with main');
+  return bases;
+}
+
+export function publishPlan(repository, tip) {
+  if (git('rev-parse', '--show-prefix').trim()) {
+    throw new Error('publish the plan from the root of the standalone team clone');
+  }
+  const remote = `https://github.com/${repository}.git`;
+  const ref = 'refs/heads/b2-2/submission-plan';
+  const credential = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
+  const current = git(...credential, 'ls-remote', '--refs', '--', remote, ref).trim();
+  const expected = current ? current.split('\t')[0] : '';
+  if (current && !isOid(expected)) throw new Error('could not determine the current remote plan commit');
+  git(...credential, 'push', '--no-follow-tags', `--force-with-lease=${ref}:${expected}`, '--', remote, `${tip}:${ref}`);
+}
+
 function requireAncestor(base, tip) {
   try {
     git('merge-base', '--is-ancestor', base, tip);

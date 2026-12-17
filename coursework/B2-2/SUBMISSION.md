@@ -2,8 +2,11 @@
 
 The disposable lab is not evidence of human collaboration. Use the CLI below only in a
 separately authorized GitHub team repository, with real participants and their own accounts.
-Requirements: Node.js 22+, Git 2.45+, and GitHub CLI (`gh`) for the optional `pr` command.
-Run commands from your team clone; `cli` is the absolute path to this kit's `scripts/submission.mjs`.
+Use a standalone copy of this kit with its materialized Justfile in the team repository.
+Run the commands at the root of your team clone with Just, Node.js 22+, Git 2.45+, and the
+installed GitHub CLI (`gh`). Sign in with `gh auth login` on each machine using the
+participant's own account. The submission commands use the installed CLI and its saved
+login. No separate GitHub personal access token is required.
 
 ## 1. Pin the plan and start sync
 
@@ -14,22 +17,28 @@ optional Git trailer to a planned commit's message, separated from the body by a
 B2-2-Role: 2
 ```
 
-Valid values are 2–5. Untagged commits are not replayed. Keep shared prerequisites in the base,
-not in untagged or other participants' patches. Share the plan branch through the authorized team
-repository so each participant can fetch its objects. Choose the base SHA from before the planned work:
+Valid values are 2–5. Only tagged commits are replayed. Keep shared prerequisites in the base.
+In the standalone coordinator clone, set `origin` to the authorized team repository, fetch
+`origin`, and check out the local plan branch. Before starting, review the commits for material
+you are authorized to share with that repository. Run
+`just submit start <github-owner>:<github-repo> <number>`. For example, for a team of three:
 
 ```sh
-node "$cli" init --state artifacts/b2-2/state.json --repo "$team_repo" \
-  --team-size 3 --base "$base_sha" --plan "$plan_ref"
-node "$cli" serve --state artifacts/b2-2/state.json --port 8212
+just submit start example:b2-2-team 3
 ```
 
-Use a private, ignored `artifacts/` directory (or keep the state outside the team clone).
-The state file contains the immutable plan, progress, and a different token per participant.
-Participant 1 shares each person only their own token from `tokens` through a private channel.
-Do not commit or share the state file. Run only one server for that file; restart `serve` with
-the same state to resume. The server binds loopback only. For a remote coordinator use an SSH
-tunnel to port 8212 (e.g. `ssh -N -L 8212:127.0.0.1:8212 coordinator-host`), not public HTTP.
+On first start, the command resolves the team repository through `gh` and pins the current
+commit and its merge base with `origin/main`. It publishes that commit to the coordinator-owned
+`b2-2/submission-plan` branch. If the branch already exists, the push uses an explicit lease so a
+concurrent remote update blocks replacement. Reserve this branch for the coordinator's plan
+and keep participant work on separate branches. Keep the command running while people join.
+Restarting with the saved state reuses the plan and progress without publishing again.
+The command prints the coordinator URL. The private state file at
+`artifacts/b2-2/state.json` contains the plan, progress, and a different token per participant.
+Participant 1 shares the URL and sends each person their own token from `tokens` through a
+private channel. Keep the file out of Git and run one server per state file. The server binds
+to loopback. For a remote coordinator, forward port 8212 over SSH:
+`ssh -N -L 8212:127.0.0.1:8212 coordinator-host`.
 
 | Team size | Participant 1 | Participant 2 | Participant 3 | Participant 4 | Participant 5 |
 | --- | --- | --- | --- | --- | --- |
@@ -39,29 +48,30 @@ tunnel to port 8212 (e.g. `ssh -N -L 8212:127.0.0.1:8212 coordinator-host`), not
 
 ## 2. Prepare the contribution and open a PR
 
-Set `B2_2_TOKEN` to your token without putting it in shell history. Use a clean personal clone
+Set `B2_2_TOKEN` to the coordinator-issued sync token without putting it in shell history.
+This token only authenticates requests to the local coordinator. Use a clean personal clone
 with your own Git committer identity, `upstream` pointing at the approved team repository and
-`origin` at your personal fork. Fetch the plan as well as the current `upstream/main`:
+`origin` at your personal fork. Use the URL printed by the coordinator:
 
 ```sh
 server=http://127.0.0.1:8212
-node "$cli" status --server "$server"
-git fetch upstream main "$plan_branch"
-node "$cli" prepare --server "$server" --participant 2 --onto upstream/main
+git fetch upstream b2-2/submission-plan main:refs/remotes/upstream/main
+just submit join "$server"
 ```
 
-`prepare` rebases only the participant's assigned commits in plan order onto the supplied tip,
-preserves original Git authors, and records the new head. It does not overwrite an existing branch
-or modify the plan or `main`. On conflict, resolve and run `git rebase --continue`, then inspect
-the result and run `record --head HEAD` to sync. If you abort, do **not** push the aborted branch:
-it points at the unfiltered plan. Switch away and remove or rename the local branch before retrying.
+`join` uses your token to find your participant number. It creates a new branch and rebases
+your assigned commits in plan order onto the fetched `upstream/main`. It preserves original Git
+authors and records the new head. On conflict, resolve and run `git rebase --continue`, then
+inspect the result and run `just submit record --server "$server" --head HEAD` to sync.
+If you abort, switch away and remove or rename the local branch before retrying. The aborted
+branch still points at the unfiltered plan.
 
 Inspect the commits and run the team's checks before explicitly publishing to your fork. Substitute
 your own branch number; the fork must have the same repository name as the team repository.
 
 ```sh
 git push origin feature/b2-2/participant-2
-node "$cli" pr --server "$server" --title "$pr_title" --body "$pr_body"
+just submit pr --server "$server" --title "$pr_title" --body "$pr_body"
 ```
 
 `pr` uses the signed-in `gh` account, checks the fork branch against the recorded head, opens a
@@ -76,7 +86,7 @@ substantive review and response links. `--review` is repeatable. `record` replac
 include any links you want to keep. `status` shows synchronized progress, not proof of reviews or merges.
 
 ```sh
-node "$cli" record --server "$server" --head "$contribution_sha" \
+just submit record --server "$server" --head "$contribution_sha" \
   --account "$github_login" --issue "$issue_url" --pr "$pr_url" \
   --review "$review_url" --review "$response_url"
 ```
@@ -85,7 +95,7 @@ Participant 1 fetches and pins the actual team history after the merges. Use com
 links or PR discussion permalinks for the genuine conflict and troubleshooting records:
 
 ```sh
-node "$cli" export --state artifacts/b2-2/state.json --history "$history_sha" \
+just submit export --state artifacts/b2-2/state.json --history "$history_sha" \
   --conflict "$conflict_url" --troubleshooting "$troubleshooting_url" \
   > artifacts/b2-2/submission.md
 ```

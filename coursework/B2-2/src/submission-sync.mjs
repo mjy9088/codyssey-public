@@ -1,8 +1,19 @@
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { dirname } from 'node:path';
 import { progressRecord } from './submission-plan.mjs';
+
+export function withStateInitialization(path, initialize) {
+  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  const lock = `${path}.lock`;
+  mkdirSync(lock, { mode: 0o700 });
+  try {
+    return initialize();
+  } finally {
+    rmdirSync(lock);
+  }
+}
 
 export function initializeState(path, plan) {
   const tokens = Object.fromEntries(Array.from({ length: plan.teamSize }, (_, index) => [
