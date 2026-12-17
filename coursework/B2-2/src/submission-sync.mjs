@@ -16,17 +16,6 @@ export async function withStateLock(path, operation) {
   }
 }
 
-export function initializeState(path, plan) {
-  const tokens = { 1: randomBytes(32).toString('hex') };
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify({ plan, tokens, progress: {} }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-}
-
-export function readState(path) {
-  if (statSync(path).mode & 0o077) throw new Error('state contains participant tokens; restrict it with chmod 600');
-  return JSON.parse(readFileSync(path, 'utf8'));
-}
-
 async function readProgress(request) {
   const chunks = [];
   let length = 0;
@@ -38,11 +27,11 @@ async function readProgress(request) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export function listen(initializePlan, port, adminKey) {
-  if (!/^[0-9a-f]{64}$/.test(adminKey ?? '')) throw new Error('missing or invalid coordinator key');
+export function listen(initializePlan, port) {
   let plan;
+  const session = randomBytes(8).toString('hex');
   const progress = {};
-  const participants = new Map([[`Bearer ${adminKey}`, 1]]);
+  const participants = new Map();
   const server = createServer({ requestTimeout: 10_000 }, async (request, response) => {
     const send = (status, data) => {
       response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -51,12 +40,11 @@ export function listen(initializePlan, port, adminKey) {
     if (!plan) return send(503, { error: 'coordinator plan is unavailable' });
     const authorization = request.headers.authorization;
     const participant = participants.get(authorization);
-    const status = (slot) => ({ participant: slot, plan, progress });
+    const status = (slot) => ({ participant: slot, session, plan, progress });
     if (request.method === 'POST' && request.url === '/join') {
       if (!/^Bearer [0-9a-f]{64}$/.test(authorization ?? '')) return send(400, { error: 'invalid registration credential' });
-      if (participant === 1) return send(403, { error: 'slot 1 belongs to the coordinator' });
       if (participant) return send(200, status(participant));
-      const slot = participants.size + 1;
+      const slot = participants.size + 2;
       if (slot > plan.teamSize) return send(409, { error: 'all team member slots are taken' });
       participants.set(authorization, slot);
       return send(200, status(slot));
@@ -114,16 +102,12 @@ function registrationCredential(directory, origin, register) {
   }
 }
 
-export function coordinator(address, { gitDirectory, register = false, statePath, adminKey } = {}) {
+export function coordinator(address, { gitDirectory, register = false } = {}) {
   const url = new URL(address);
   if (url.protocol !== 'http:' || url.origin + '/' !== url.href) {
     throw new Error('use the plain coordinator URL, for example http://127.0.0.1:8212');
   }
-  if ((statePath || adminKey) && !['127.0.0.1', 'localhost'].includes(url.hostname)) {
-    throw new Error('coordinator credentials require a loopback URL');
-  }
-  if (adminKey !== undefined && !/^[0-9a-f]{64}$/.test(adminKey)) throw new Error('invalid coordinator key');
-  const token = adminKey ?? (statePath ? readState(statePath).tokens[1] : registrationCredential(gitDirectory, url.origin, register));
+  const token = registrationCredential(gitDirectory, url.origin, register);
   async function request(method, path, record) {
     for (let attempt = 0; ; attempt++) {
       let response;

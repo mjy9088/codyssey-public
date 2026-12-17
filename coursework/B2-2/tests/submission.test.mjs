@@ -1,16 +1,14 @@
 import assert from 'node:assert/strict';
-import { execFile as execFileCallback, execFileSync, spawn } from 'node:child_process';
-import { once } from 'node:events';
+import { execFile as execFileCallback, execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
-import { createInterface } from 'node:readline';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { rolesFor } from '../src/submission-plan.mjs';
-import { coordinator } from '../src/submission-sync.mjs';
+import { coordinator, listen } from '../src/submission-sync.mjs';
 
 const execFile = promisify(execFileCallback);
 const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
@@ -76,14 +74,11 @@ function fixture(t) {
     return git('rev-parse', 'HEAD');
   }
   git('init', '-b', 'main');
-  writeFileSync(join(dir, '.git', 'info', 'exclude'), '/state.json\n');
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return { dir, env, git, run, commit };
 }
 
-const settings = ['--state', 'state.json', '--repo', 'example/fixture', '--team-size', '3'];
-
-test('plan publication replaces only the dedicated branch', async (t) => {
+test('repository reset rewrites main and removes all previous feature branches', async (t) => {
   const { dir, env, git, commit } = fixture(t);
   const remote = join(dir, 'remote.git');
   git('init', '--bare', remote);
@@ -91,15 +86,23 @@ test('plan publication replaces only the dedicated branch', async (t) => {
   const base = commit('base.txt', 'base', 'Start');
   git('push', remote, 'HEAD:refs/heads/main', 'HEAD:refs/heads/b2-2/submission-plan');
   const old = commit('old.txt', 'old', 'Old plan');
-  git('push', remote, 'HEAD:refs/heads/b2-2/submission-plan');
+  git('push', remote, 'HEAD:refs/heads/main', 'HEAD:refs/heads/b2-2/submission-plan', 'HEAD:refs/heads/feature/unrelated');
   git('switch', '-c', 'replacement', base);
   const replacement = commit('new.txt', 'new', 'Replacement plan');
   assert.notEqual(old, replacement);
-  await execFile(process.execPath, ['--input-type=module', '-e',
-    'const { publishPlan } = await import(process.argv[1]); publishPlan(process.argv[2], process.argv[3]);',
-    gitAdapter, 'example/fixture', replacement], { cwd: dir, env });
+  const reset = () => execFile(process.execPath, ['--input-type=module', '-e',
+    'const { resetRemoteBranches } = await import(process.argv[1]); resetRemoteBranches(process.argv[2], process.argv[3], process.argv[4]);',
+    gitAdapter, 'example/fixture', base, replacement], { cwd: dir, env });
+  git('--git-dir', remote, 'config', 'receive.denyNonFastForwards', 'true');
+  await assert.rejects(reset(), /atomic|non-fast-forward/i);
+  assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/main'), old);
+  assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/unrelated'), old);
+  git('--git-dir', remote, 'config', 'receive.denyNonFastForwards', 'false');
+  await reset();
   assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/b2-2/submission-plan'), replacement);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/main'), base);
+  assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'),
+    'refs/heads/b2-2/submission-plan\nrefs/heads/main');
 });
 
 test('monorepo projection publishes role commits rooted in submission main', async (t) => {
@@ -117,37 +120,38 @@ test('monorepo projection publishes role commits rooted in submission main', asy
   env.GIT_CONFIG_GLOBAL = join(dir, 'gitconfig');
   git('config', '--global', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
   const publish = () => execFile(process.execPath, ['--input-type=module', '-e',
-    'const { publishCourseworkPlan } = await import(process.argv[1]); console.log(JSON.stringify(publishCourseworkPlan("example/fixture")));',
+    'const { withCourseworkPlan, resetRemoteBranches } = await import(process.argv[1]); withCourseworkPlan(({base, tip, commits, cwd}) => { resetRemoteBranches("example/fixture", base, tip, cwd); console.log(JSON.stringify({base, tip, commits})); });',
     gitAdapter], { cwd: join(dir, 'coursework/B2-2'), env });
   const { stdout } = await publish();
   const plan = JSON.parse(stdout);
   env.GIT_AUTHOR_DATE = env.GIT_COMMITTER_DATE = '2026-02-01T00:00:00+0000';
   assert.deepEqual(JSON.parse((await publish()).stdout), plan);
   const remoteGit = (...args) => git('--git-dir', remote, ...args);
-  assert.equal(plan.base, base);
+  assert.notEqual(plan.base, base);
   assert.deepEqual(plan.commits.map(({ role }) => role), [2, 3]);
-  assert.equal(remoteGit('rev-parse', 'main'), base);
-  assert.equal(remoteGit('rev-parse', `${plan.tip}~2`), base);
+  assert.equal(remoteGit('rev-parse', 'main'), plan.base);
+  assert.equal(remoteGit('rev-parse', `${plan.tip}~2`), plan.base);
   assert.equal(remoteGit('ls-tree', '-r', '--name-only', plan.tip),
-    'README.md\nsrc/example.mjs\nsubmission-roles.json\nteam.txt');
+    'README.md\nsrc/example.mjs\nsubmission-roles.json');
   assert.equal(remoteGit('log', '-1', '--format=%B', plan.tip).split('\n').at(-1), 'B2-2-Role: 3');
 });
 
-async function server(t, { dir, env }) {
-  const processHandle = spawn(process.execPath, [cli, 'serve', '--state', 'state.json', '--port', '0'], {
-    cwd: dir, env, stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  const exited = once(processHandle, 'exit');
-  const lines = createInterface({ input: processHandle.stdout });
-  t.after(async () => {
-    processHandle.kill();
-    await exited;
-  });
-  return Promise.race([
-    once(lines, 'line').then(([url]) => url.replace('127.0.0.1', 'localhost')),
-    exited.then(() => { throw new Error('coordinator stopped before listening'); }),
-  ]);
+async function planCommitsInFixture({ dir, env }, base, tip) {
+  const { stdout } = await execFile(process.execPath, ['--input-type=module', '-e',
+    'const { planCommits } = await import(process.argv[1]); console.log(JSON.stringify(planCommits(process.argv[2], process.argv[3])));',
+    gitAdapter, base, tip], { cwd: dir, env });
+  return JSON.parse(stdout);
 }
+
+async function server(t, fixture, base) {
+  const tip = fixture.git('rev-parse', 'plan');
+  const commits = await planCommitsInFixture(fixture, base, tip);
+  const listener = await listen(() => ({ repository: 'example/fixture', teamSize: 3, base, tip, commits }), 0);
+  t.after(() => new Promise((resolve) => listener.close(resolve)));
+  return `http://localhost:${listener.address().port}`;
+}
+
+const statusFor = (dir, url) => coordinator(url, { gitDirectory: join(dir, '.git') }).status();
 
 test('retry closes open work after an incomplete publication and preserves a recorded pair', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
@@ -157,8 +161,7 @@ test('retry closes open work after an incomplete publication and preserves a rec
   commit('feature.txt', 'feature', 'Assigned change', 'B2-2-Role: 2');
   git('switch', 'main');
   git('update-ref', 'refs/remotes/upstream/main', base);
-  await run('init', ...settings, '--base', base, '--plan', 'plan');
-  const url = await server(t, f);
+  const url = await server(t, f, base);
   await run('join', url, '--local');
 
   const remote = join(dir, 'team.git');
@@ -192,7 +195,14 @@ else if (args.includes('repos/example/fixture/rulesets') && args.includes('POST'
   save();
 } else if (args.includes('repos/example/fixture/rulesets')) {
   console.log(JSON.stringify([state.ruleset ? [state.ruleset] : []]));
-} else if (args.includes('repos/example/fixture/rulesets/42')) console.log(JSON.stringify(state.ruleset));
+} else if (args.includes('repos/example/fixture/rulesets/42')) {
+  if (args.includes('PUT')) {
+    state.ruleset.enforcement = args.find((arg) => arg.startsWith('enforcement=')).split('=')[1];
+    (state.transitions ??= []).push(state.ruleset.enforcement);
+    save();
+  }
+  console.log(JSON.stringify(state.ruleset));
+}
 else if (args.includes('repos/example/fixture/pulls')) {
   if (args.some((arg) => arg.startsWith('head=')) && !args.includes('head=example:feature/b2-2/participant-2')) process.exit(2);
   const pulls = args.some((arg) => arg.startsWith('head='))
@@ -231,10 +241,20 @@ else if (args[0] === 'issue' && args[1] === 'create') {
 } else process.exit(2);
 `, { mode: 0o700 });
 
-  const adapter = new URL('../src/submission-process.mjs', import.meta.url).href;
-  await execFile(process.execPath, ['--input-type=module', '-e',
-    'const { protectMain } = await import(process.argv[1]); protectMain("example/fixture"); protectMain("example/fixture");',
-    adapter], { cwd: dir, env });
+  const publicationState = env.FIXTURE_GH_STATE;
+  env.FIXTURE_GH_STATE = join(dir, 'start-github.json');
+  const processAdapter = new URL('../src/submission-process.mjs', import.meta.url).href;
+  const runReset = (callback) => execFile(process.execPath, ['--input-type=module', '-e',
+    `const { resetSubmissionRepository } = await import(process.argv[1]);
+    console.log(JSON.stringify(resetSubmissionRepository("example/fixture", ${callback})));`,
+    processAdapter], { cwd: dir, env });
+  const reset = JSON.parse((await runReset('() => 2')).stdout);
+  assert.deepEqual(reset, { branches: 2, pulls: 1, issues: 1 });
+  await assert.rejects(runReset('() => { throw new Error("push refused"); }'), /push refused/);
+  const resetState = JSON.parse(readFileSync(env.FIXTURE_GH_STATE, 'utf8'));
+  assert.deepEqual(resetState.transitions, ['disabled', 'active']);
+  assert.equal(resetState.ruleset.enforcement, 'active');
+  env.FIXTURE_GH_STATE = publicationState;
   env.FIXTURE_DENY_WRITE = '1';
   await assert.rejects(run('join', url), /needs write access/);
   delete env.FIXTURE_DENY_WRITE;
@@ -258,12 +278,7 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   const github = JSON.parse(published);
   assert.deepEqual(github.issues.map(({ state }) => state), ['closed', 'closed', 'open']);
   assert.deepEqual(github.pulls.map(({ state }) => state), ['closed', 'open']);
-  assert.deepEqual(github.ruleset.conditions.ref_name, { include: ['refs/heads/main'], exclude: [] });
-  assert.deepEqual(github.ruleset.bypass_actors, []);
-  assert.equal(github.ruleset.enforcement, 'active');
-  assert.equal(github.ruleset.rules[0].type, 'pull_request');
-  assert.equal(github.ruleset.rules[0].parameters.required_approving_review_count, 1);
-  const status = JSON.parse((await run('status', '--server', url)).stdout);
+  const status = await statusFor(dir, url);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/b2-2/participant-2'), status.progress[2].head);
   assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads/main'), '');
   assert.equal(status.progress[2].pullRequest, 'https://github.com/example/fixture/pull/2');
@@ -279,22 +294,28 @@ test('join fetches the named submission repository into a separate monorepo chec
   const remote = join(dir, 'remote.git');
   git('init', '--bare', '-b', 'main', remote);
   git('push', remote, 'main:refs/heads/main', 'plan:refs/heads/b2-2/submission-plan');
-  await run('init', ...settings, '--base', base, '--plan', 'plan');
-  const url = await server(t, f);
+  const url = await server(t, f, base);
   const project = join(dir, 'coursework/B2-2');
   mkdirSync(project, { recursive: true });
   env.GIT_CONFIG_GLOBAL = join(dir, 'gitconfig');
   git('config', '--global', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
   const { stdout } = await execFile(process.execPath, [cli, 'join', url, '--local'], { cwd: project, env });
   assert.match(stdout, /Prepared feature\/b2-2\/participant-2/);
-  const child = join(project, 'artifacts/b2-2/checkouts/example/fixture');
+  const { session } = await statusFor(dir, url);
+  const child = join(project, `artifacts/b2-2/checkouts/example/fixture-${session}`);
   assert.equal(git('-C', child, 'branch', '--show-current'), 'feature/b2-2/participant-2');
   assert.equal(readFileSync(join(child, 'role.txt'), 'utf8'), 'participant work\n');
   assert.equal(git('rev-parse', 'HEAD'), base);
   assert.equal(git('branch', '--show-current'), 'main');
+  const newUrl = await server(t, f, base);
+  await execFile(process.execPath, [cli, 'join', newUrl, '--local'], { cwd: project, env });
+  const fresh = await statusFor(dir, newUrl);
+  assert.equal(fresh.participant, 2);
+  assert.notEqual(fresh.session, session);
+  assert.equal(git('-C', child, 'branch', '--show-current'), 'feature/b2-2/participant-2');
 });
 
-test('selective rebase, authenticated progress, and deterministic submission', { timeout: 30_000 }, async (t) => {
+test('selective rebase, authenticated progress, and fresh session slots', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
   const { dir, git, run, commit } = f;
   const base = commit('base.txt', 'base', 'Start team repository');
@@ -306,18 +327,11 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   git('switch', 'main');
   const updated = commit('upstream.txt', 'upstream', 'Advance target');
   git('update-ref', 'refs/remotes/upstream/main', updated);
-  await run('init', ...settings, '--base', base, '--plan', 'plan');
-  const configPath = join(dir, 'state.json');
-  const configuration = readFileSync(configPath, 'utf8');
-  const url = await server(t, f);
-  const client = ['--server', url];
-  await assert.rejects(run('status', ...client), /join this coordinator/);
+  const url = await server(t, f, base);
   await assert.rejects(run('join', `${url}/#old-invite`), /plain coordinator URL/);
   writeFileSync(join(dir, 'dirty.txt'), 'dirty');
   await assert.rejects(run('join', url, '--local'), /clean/);
-  await assert.rejects(run('prepare', ...client, '--participant', '3', '--onto', 'main'), /403/);
   assert.equal(git('branch', '--list', 'feature/b2-2/participant-2'), '');
-  await assert.rejects(run('pr', ...client, '--title', 'Test preflight', '--body', 'No branch'), /prepare and record/);
   rmSync(join(dir, 'dirty.txt'));
   git('branch', 'feature/b2-2/participant-2', updated);
   await assert.rejects(run('join', url, '--local'), /already contains work/);
@@ -344,67 +358,43 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   assert.notEqual(head, role4);
   assert.equal(git('rev-parse', 'plan'), role4);
   assert.equal(git('rev-parse', 'main'), updated);
-  const snapshot = JSON.parse((await run('status', ...client)).stdout);
+  const snapshot = await statusFor(dir, url);
   assert.equal(snapshot.progress[2].head, head);
   assert.deepEqual(snapshot.plan.commits.filter(({ role }) => [2, 4].includes(role)).map(({ oid }) => oid), [role2, role4]);
   assert.ok(!JSON.stringify(snapshot).includes(thirdCredential));
   assert.equal(git('remote'), '');
 
-  const repo = 'https://github.com/example/fixture';
-  const review = `${repo}/pull/9#pullrequestreview-12`;
-  await assert.rejects(run('record', ...client, '--head', 'HEAD', '--issue', `${repo}/issues/1`,
-    '--pr', 'https://github.com/example/wrong/pull/2', '--review', review), /same GitHub repository/);
-  const record = (account, n, ...opts) => run('record', ...client, '--head', head, '--account', account,
-    '--issue', `${repo}/issues/${n}`, '--pr', `${repo}/pull/${n}`, '--review', review, ...opts);
-  await record('fixture-two', 2);
-  const render = (...args) => run('export', ...client, '--history', head, ...args);
-  const first = (await render()).stdout;
-  assert.match(first, /Draft/);
-  assert.match(first, /https:\/\/github\.com\/example\/fixture\/pull\/2/);
-  assert.match(first, /Slot four/);
-  assert.equal((await render()).stdout, first);
-  assert.ok(!first.includes(thirdCredential));
-  await record('fixture-one', 1, '--state', 'state.json');
-  const thirdRecord = await request('/progress', 'PUT', thirdCredential, {
-    head, account: 'fixture-three', issue: `${repo}/issues/3`,
-    pullRequest: `${repo}/pull/3`, reviews: [review],
+  const invalid = await request('/progress', 'PUT', thirdCredential, {
+    head, pullRequest: 'https://github.com/example/wrong/pull/2',
   });
-  assert.equal(thirdRecord.status, 200);
-  const { stdout: complete } = await render('--conflict', `${repo}/blob/${head}/conflicts.md`,
-    '--troubleshooting', `${repo}/pull/3#issuecomment-124`);
-  assert.doesNotMatch(complete, /Draft/);
-  assert.match(complete, /GitHub account: @fixture-three/);
-  assert.equal(readFileSync(configPath, 'utf8'), configuration);
-  const newSession = await server(t, f);
-  const adminKey = JSON.parse(configuration).tokens[1];
-  const fresh = JSON.parse((await run('status', '--server', newSession, '--admin-key', adminKey)).stdout);
-  assert.equal(fresh.participant, 1);
-  assert.deepEqual(fresh.progress, {});
+  assert.equal(invalid.status, 400);
+  const newSession = await server(t, f, base);
   const firstInFreshSession = await fetch(new URL('/join', newSession), {
     method: 'POST', headers: { Authorization: `Bearer ${thirdCredential}` },
   });
-  assert.equal((await firstInFreshSession.json()).participant, 2);
+  const fresh = await firstInFreshSession.json();
+  assert.equal(fresh.participant, 2);
+  assert.deepEqual(fresh.progress, {});
 });
 
-test('invalid trailers fail before state creation; conflicts never record success', { timeout: 30_000 }, async (t) => {
+test('invalid trailers are rejected; conflicts never record success', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
-  const { git, run, commit } = f;
+  const { dir, git, run, commit } = f;
   const base = commit('shared.txt', 'base', 'Start');
   git('switch', '-c', 'bad');
   commit('shared.txt', 'invalid', 'Bad trailer', 'B2-2-Role: 1');
-  await assert.rejects(run('init', ...settings, '--base', base, '--plan', 'bad'), /one B2-2-Role trailer/);
+  await assert.rejects(planCommitsInFixture(f, base, 'bad'), /one B2-2-Role trailer/);
   commit('shared.txt', 'empty', 'Empty trailer', 'B2-2-Role:');
-  await assert.rejects(run('init', ...settings, '--base', 'bad^', '--plan', 'bad'), /one B2-2-Role trailer/);
+  await assert.rejects(planCommitsInFixture(f, 'bad^', 'bad'), /one B2-2-Role trailer/);
   git('switch', '-c', 'plan', base);
   const planTip = commit('shared.txt', 'role two', 'Change shared file', 'B2-2-Role: 2');
   git('switch', 'main');
   commit('shared.txt', 'target', 'Conflicting upstream change');
-  await run('init', ...settings, '--base', base, '--plan', 'plan');
   git('update-ref', 'refs/remotes/upstream/main', 'main');
-  const url = await server(t, f);
+  const url = await server(t, f, base);
   await assert.rejects(run('join', url, '--local'), /git rebase --continue/);
   assert.ok(git('ls-files', '-u'));
-  const snapshot = JSON.parse((await run('status', '--server', url)).stdout);
+  const snapshot = await statusFor(dir, url);
   assert.deepEqual(snapshot.progress, {});
   git('rebase', '--abort');
   assert.equal(git('ls-files', '-u'), '');
@@ -413,6 +403,6 @@ test('invalid trailers fail before state creation; conflicts never record succes
   git('update-ref', 'refs/remotes/upstream/main', applied);
   await assert.rejects(run('join', url, '--local'), /git rebase --continue/);
   assert.equal(git('rev-parse', 'REBASE_HEAD'), planTip);
-  assert.deepEqual(JSON.parse((await run('status', '--server', url)).stdout).progress, {});
+  assert.deepEqual((await statusFor(dir, url)).progress, {});
   git('rebase', '--abort');
 });

@@ -40,10 +40,11 @@ export function pushParticipant(repository, branch, head) {
   runGit([...credential, 'push', '--no-follow-tags', '--', githubRemote(repository), `${head}:${ref}`]);
 }
 
-export function participantCheckout(repository, initialize = false) {
+export function participantCheckout(repository, session, initialize = false) {
   if (checkoutPrefix() !== 'coursework/B2-2/') return null;
   if (!isRepository(repository)) throw new Error('coordinator plan has an invalid GitHub repository');
-  const cwd = resolve('artifacts', 'b2-2', 'checkouts', repository.toLowerCase());
+  if (session !== undefined && !/^[0-9a-f]{16}$/.test(session)) throw new Error('invalid coordinator session');
+  const cwd = resolve('artifacts', 'b2-2', 'checkouts', repository.toLowerCase() + (session ? `-${session}` : ''));
   if (!existsSync(join(cwd, '.git'))) {
     if (!initialize) throw new Error('run join to create the participant checkout first');
     runGit(['init', '-q', '-b', 'main', '--', cwd]);
@@ -66,16 +67,24 @@ export function fetchSubmissionPlan({ repository, base, tip }, cwd) {
   return onto;
 }
 
-export function publishPlan(repository, tip, cwd) {
+export function resetRemoteBranches(repository, base, tip, cwd) {
   const remote = githubRemote(repository);
-  const ref = 'refs/heads/b2-2/submission-plan';
-  const current = runGit([...credential, 'ls-remote', '--refs', '--', remote, ref], { cwd }).stdout.trim();
-  const expected = current ? current.split('\t')[0] : '';
-  if (current && !isOid(expected)) throw new Error('could not determine the current remote plan commit');
-  runGit([...credential, 'push', '--no-follow-tags', `--force-with-lease=${ref}:${expected}`, '--', remote, `${tip}:${ref}`], { cwd });
+  const main = 'refs/heads/main';
+  const plan = 'refs/heads/b2-2/submission-plan';
+  const advertised = runGit([...credential, 'ls-remote', '--heads', '--', remote], { cwd }).stdout.trim();
+  const heads = new Map((advertised ? advertised.split('\n') : []).map((line) => {
+    const [oid, ref] = line.split('\t');
+    if (!isOid(oid) || !ref?.startsWith('refs/heads/')) throw new Error('invalid remote branch list');
+    return [ref, oid];
+  }));
+  const deletions = [...heads.keys()].filter((ref) => ref !== main && ref !== plan);
+  const leases = [main, plan, ...deletions].map((ref) => `--force-with-lease=${ref}:${heads.get(ref) ?? ''}`);
+  runGit([...credential, 'push', '--atomic', '--no-follow-tags', ...leases, '--', remote,
+    `${base}:${main}`, `${tip}:${plan}`, ...deletions.map((ref) => `:${ref}`)], { cwd });
+  return deletions.length;
 }
 
-export function publishCourseworkPlan(repository) {
+export function withCourseworkPlan(publish) {
   const root = git('rev-parse', '--show-toplevel').trim();
   const source = resolveCommit('HEAD');
   const tree = `${source}:coursework/B2-2`;
@@ -97,18 +106,7 @@ export function publishCourseworkPlan(repository) {
   }).stdout.trim();
   try {
     isolated('init', '--quiet');
-    const remote = githubRemote(repository);
-    const heads = isolated(...credential, 'ls-remote', '--heads', '--', remote);
-    let base;
-    if (heads) {
-      if (!heads.split('\n').some((line) => line.endsWith('\trefs/heads/main'))) {
-        throw new Error('the submission repository has branches but no main branch');
-      }
-      isolated(...credential, 'fetch', '--no-tags', remote, 'refs/heads/main');
-      base = isolated('rev-parse', 'FETCH_HEAD');
-    } else {
-      base = commit(isolated('write-tree'), '-m', 'Initialize B2-2 submission');
-    }
+    const base = commit(isolated('write-tree'), '-m', 'Initialize B2-2 submission');
     isolated('fetch', '--no-tags', '--', root, source);
     isolated('read-tree', base);
     let tip = base;
@@ -124,13 +122,8 @@ export function publishCourseworkPlan(repository) {
       previousTree = nextTree;
       commits.push({ oid: tip, role });
     }
-    if (!commits.length) throw new Error('the submission repository main already contains the selected B2-2 files');
-    if (!heads) {
-      isolated(...credential, 'push', '--no-follow-tags', '--force-with-lease=refs/heads/main:',
-        '--', remote, `${base}:refs/heads/main`);
-    }
-    publishPlan(repository, tip, cwd);
-    return { base, tip, commits };
+    if (!commits.length) throw new Error('the committed B2-2 snapshot has no assigned files');
+    return publish({ base, tip, commits, cwd });
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -183,7 +176,7 @@ export function prepareBranch(plan, participant, ontoRef) {
   const branch = participantBranch(participant);
   if (git('branch', '--list', branch).trim()) {
     if (resolveCommit(`refs/heads/${branch}`) !== tip) {
-      throw new Error(`branch ${branch} already contains work; inspect it before retrying or use record to sync its head`);
+      throw new Error(`branch ${branch} already contains work; inspect it before retrying`);
     }
     runGit(['switch', '--no-overwrite-ignore', branch]);
   } else {
@@ -221,12 +214,4 @@ export function selectTodo(path, picks) {
   }
   if (expected.size !== 0) throw new Error('some assigned commits are missing from the rebase instructions');
   writeFileSync(path, `${selected.join('\n')}\n`);
-}
-
-export function captureHistory(base, ref) {
-  const head = resolveCommit(ref);
-  requireAncestor(base, head);
-  const graph = git('--no-pager', 'log', '--graph', '--topo-order', '--no-color', '--no-decorate', '--no-notes',
-    '--no-show-signature', '--format=%H %P %s', `${base}..${head}`).trimEnd();
-  return { head, graph };
 }

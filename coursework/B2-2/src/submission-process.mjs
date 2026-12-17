@@ -47,15 +47,34 @@ export function teamRepository(repository) {
   return nameWithOwner;
 }
 
-export function protectMain(repository) {
+function mainRuleset(repository) {
   const endpoint = `repos/${repository}/rulesets`;
-  const api = (...args) => gh('api', '--hostname', 'github.com', ...args);
-  if (api(`repos/${repository}`, '--jq', '.default_branch') !== 'main') {
-    throw new Error('set the team repository default branch to main before starting');
-  }
   const name = 'B2-2 PR-only main';
-  const rulesets = JSON.parse(api(endpoint, '--paginate', '--slurp')).flat();
+  const rulesets = listGitHubItems(endpoint);
   const known = rulesets.find((ruleset) => ruleset.name === name && ruleset.source?.toLowerCase() === repository.toLowerCase());
+  if (!known) return { endpoint, name };
+
+  const resource = `${endpoint}/${known.id}`;
+  const current = JSON.parse(githubApi(resource));
+  const ref = current.conditions?.ref_name;
+  if (!['active', 'disabled'].includes(current.enforcement) || current.target !== 'branch'
+    || current.bypass_actors?.length !== 0 || ref?.include?.length !== 1 || ref.include[0] !== 'refs/heads/main'
+    || ref.exclude?.length !== 0 || current.rules?.length !== 1 || current.rules[0].type !== 'pull_request'
+    || !(current.rules[0].parameters?.required_approving_review_count >= 1)) {
+    throw new Error(`check the ${name} ruleset: main must require a PR and an approval with an empty bypass list`);
+  }
+  return { endpoint, resource, name };
+}
+
+function setRulesetEnforcement(resource, enforcement) {
+  githubApi(resource, '--method', 'PUT', '-f', `enforcement=${enforcement}`);
+}
+
+function protectMain({ endpoint, resource, name }) {
+  if (resource) {
+    setRulesetEnforcement(resource, 'active');
+    return;
+  }
   const desired = {
     name, target: 'branch', enforcement: 'active', bypass_actors: [],
     conditions: { ref_name: { include: ['refs/heads/main'], exclude: [] } },
@@ -70,17 +89,30 @@ export function protectMain(repository) {
       },
     }],
   };
-  if (!known) {
-    runGh(['api', '--hostname', 'github.com', endpoint, '--method', 'POST', '--input', '-'], JSON.stringify(desired));
-  } else {
-    const current = JSON.parse(api(`${endpoint}/${known.id}`));
-    const ref = current.conditions?.ref_name;
-    if (current.enforcement !== 'active' || current.target !== 'branch'
-      || current.bypass_actors?.length !== 0 || !ref?.include.includes('refs/heads/main') || ref.exclude.length
-      || !current.rules?.some((rule) => rule.type === 'pull_request' && rule.parameters.required_approving_review_count >= 1)) {
-      throw new Error(`check the ${name} ruleset: main must require a PR and an approval with an empty bypass list`);
+  runGh(['api', '--hostname', 'github.com', endpoint, '--method', 'POST', '--input', '-'], JSON.stringify(desired));
+}
+
+export function resetSubmissionRepository(repository, resetBranches) {
+  const endpoint = `repos/${repository}`;
+  if (githubApi(endpoint, '--jq', '.permissions.admin') !== 'true') {
+    throw new Error(`starting a submission requires administrator access to ${repository}`);
+  }
+  if (githubApi(endpoint, '--jq', '.default_branch') !== 'main') {
+    throw new Error('set the team repository default branch to main before starting');
+  }
+  const rule = mainRuleset(repository);
+  let branches;
+  try {
+    if (rule.resource) setRulesetEnforcement(rule.resource, 'disabled');
+    branches = resetBranches();
+  } finally {
+    try {
+      protectMain(rule);
+    } catch (error) {
+      throw new Error(`could not enforce the B2-2 main ruleset for ${repository}: ${error.message}`, { cause: error });
     }
   }
+  return { branches, ...closeOpenRepositoryWork(repository) };
 }
 
 function linkedBody(repository, issue, body) {
@@ -88,19 +120,7 @@ function linkedBody(repository, issue, body) {
   return `${body.trimEnd()}\n\nCloses #${number}`;
 }
 
-export function createPullRequest({ repository, branch, head, title, body, issue }) {
-  if (!isRepository(repository) || !isOid(head)) throw new Error('invalid repository or prepared head');
-  body = linkedBody(repository, issue, body);
-  const login = gh('api', '--hostname', 'github.com', 'user', '--jq', '.login');
-  if (!isAccount(login)) throw new Error('could not identify the authenticated GitHub account');
-  const actual = githubApi(`repos/${repository}/git/ref/heads/${branch}`, '--jq', '.object.sha');
-  if (actual !== head) throw new Error(`push the recorded commit ${head} to ${repository}:${branch} before opening a PR`);
-  const url = gh('pr', 'create', '--repo', `github.com/${repository}`, '--base', 'main', '--head', branch,
-    `--title=${title}`, `--body=${body}`);
-  return progressRecord(repository, { head, account: login, issue, pullRequest: url });
-}
-
-export function publishParticipant({ plan, participant, prepared, reportCleanup }) {
+export function publishParticipant({ plan, participant, session, prepared, reportCleanup }) {
   const { repository, tip } = plan;
   const { head } = prepared;
   if (!isRepository(repository) || !isOid(head) || !isOid(tip)) throw new Error('invalid repository or prepared head');
@@ -115,12 +135,13 @@ export function publishParticipant({ plan, participant, prepared, reportCleanup 
   const [owner] = repository.split('/');
   const existingPulls = listGitHubItems(`repos/${repository}/pulls`,
     '-f', `head=${owner}:${branch}`, '-f', 'base=main', '-f', 'state=all');
-  const marker = `<!-- B2-2 plan ${tip} participant ${participant} -->`;
+  const marker = `<!-- B2-2 plan ${tip} participant ${participant}${session ? ` session ${session}` : ''} -->`;
   const issues = listGitHubItems(`repos/${repository}/issues`,
     '-f', `creator=${login}`, '-f', 'state=all');
   const previousIssue = issues.find((issue) => !issue.pull_request && issue.body?.includes(marker));
-  const previousPull = existingPulls.find((pull) => pull.head.sha === head && pull.merged_at)
-    ?? existingPulls.find((pull) => pull.head.sha === head);
+  const matchingPulls = existingPulls.filter((pull) =>
+    pull.head.sha === head && (!session || pull.body?.includes(marker)));
+  const previousPull = matchingPulls.find((pull) => pull.merged_at) ?? matchingPulls[0];
   if (previousPull?.merged_at) {
     return progressRecord(repository, { ...prepared, account: login,
       issue: prepared.issue ?? previousIssue?.html_url, pullRequest: previousPull.html_url });
@@ -142,7 +163,7 @@ export function publishParticipant({ plan, participant, prepared, reportCleanup 
     `--title=${title}`, `--body=Track the assigned B2-2 changes for review.\n\n${marker}`);
   const record = progressRecord(repository, { ...prepared, account: login, issue });
   const body = linkedBody(repository, record.issue,
-    '## What\nApply the assigned B2-2 contribution commits.\n\n## Why\nReview the assigned work before merging into main.\n\n## How to verify\nInspect the changed files and run the relevant B2-2 checks.');
+    `## What\nApply the assigned B2-2 contribution commits.\n\n## Why\nReview the assigned work before merging into main.\n\n## How to verify\nInspect the changed files and run the relevant B2-2 checks.\n\n${marker}`);
   const pullRequest = gh('pr', 'create', '--repo', target, '--base', 'main',
     '--head', branch,
     `--title=${title}`, `--body=${body}`);
