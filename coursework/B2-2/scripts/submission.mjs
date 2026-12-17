@@ -21,6 +21,7 @@ function showProgress({ state, completed, total, approved, skipped, phase, parti
     console.log(`Submission workflow finished (${count}). Reviews approved: ${approved}; skipped: ${skipped}.`);
   } else if (state === 'failed') {
     console.log(`Submission workflow stopped (${count}).`);
+    process.exitCode = 1;
   } else {
     const actor = participant === 1 ? 'coordinator' : `participant ${participant}`;
     console.log(`[${count}] ${stageNames[phase]} · ${actor} · ${outcome ?? state}`);

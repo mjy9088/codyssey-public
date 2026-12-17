@@ -33,6 +33,7 @@ export function listen(initialize, port, reviewSolo, report = () => {}) {
     for (const { response } of clients) {
       if (!response.destroyed) response.end(frame(error ? { error } : { kind: 'done' }));
     }
+    server.close();
   }
 
   function advance(task, result) {

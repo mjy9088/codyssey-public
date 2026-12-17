@@ -166,6 +166,7 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   const run = (login) => execFile(process.execPath, [cli, 'join', url], {
     cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: login },
   });
+  const closed = once(server, 'close');
   const first = run('author-one');
   await Promise.race([once(first.child.stdout, 'data'), first]);
   const [a, b] = await Promise.all([first, run('author-two')]);
@@ -178,7 +179,9 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   const summary = /Submission workflow finished \(6\/6\)\. Reviews approved: 2; skipped: 0\./;
   assert.match(a.stdout, summary);
   assert.match(b.stdout, summary);
-  await assert.rejects(run('late'), /all team member slots are taken/);
+  assert.equal(server.listening, false);
+  await closed;
+  await assert.rejects(run('late'), /ECONNREFUSED/);
 
   assert.equal(git('--git-dir', remote, 'ls-tree', '-r', '--name-only', 'feature/participant-2'),
     'README.md\ncases/baseline.json\ncases/participant-2.json\ntext.mjs\ntext.test.mjs');
