@@ -1,16 +1,10 @@
 import { execFileSync } from 'node:child_process';
 import { isAccount, isOid, isRepository, progressRecord } from './submission-plan.mjs';
 
-export function participantEnvironment() {
-  const env = { ...process.env };
-  delete env.B2_2_TOKEN;
-  return env;
-}
-
 function gh(...args) {
   return execFileSync('gh', args, {
     encoding: 'utf8',
-    env: { ...participantEnvironment(), GH_PROMPT_DISABLED: '1' },
+    env: { ...process.env, GH_PROMPT_DISABLED: '1' },
     stdio: ['ignore', 'pipe', 'inherit'],
   }).trim();
 }

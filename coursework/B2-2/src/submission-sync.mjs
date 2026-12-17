@@ -85,16 +85,17 @@ export function listen(path, port) {
   });
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server));
+    server.listen(port, '0.0.0.0', () => resolve({ server, tokens }));
   });
 }
 
-export function coordinator(address, token) {
+export function coordinator(address) {
   const url = new URL(address);
-  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.origin + '/' !== url.href) {
-    throw new Error('--server must be http://127.0.0.1:PORT (use an SSH tunnel for a remote coordinator)');
+  if (url.protocol !== 'http:' || url.origin + '/' + url.hash !== url.href) {
+    throw new Error('use the HTTP invite URL issued by the coordinator');
   }
-  if (!/^[0-9a-f]{64}$/.test(token ?? '')) throw new Error('set B2_2_TOKEN to your coordinator-issued participant token');
+  const token = url.hash.slice(1);
+  if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('use your complete coordinator-issued invite URL');
   async function request(path, record) {
     const response = await fetch(new URL(path, url), {
       method: record ? 'PUT' : 'GET',

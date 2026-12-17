@@ -53,12 +53,13 @@ Both flows publish the plan to the coordinator-owned
 concurrent remote update blocks replacement. Reserve this branch for the coordinator's plan
 and keep participant work on separate branches. Keep the command running while people join.
 Restarting with the saved state reuses the plan and progress without publishing again.
-The command prints the coordinator URL. The private state file at
-`artifacts/b2-2/state.json` contains the plan, progress, and a different token per participant.
-Participant 1 shares the URL and sends each person their own token from `tokens` through a
-private channel. Keep the file out of Git and run one server per state file. The server binds
-to loopback. For a remote coordinator, forward port 8212 over SSH:
-`ssh -N -L 8212:127.0.0.1:8212 coordinator-host`.
+The command prints a private invite URL for each participant. Send each participant their own
+URL through a private channel. If the coordinator has several network addresses, choose one the
+participant can reach. Keep the state file at `artifacts/b2-2/state.json` out of Git and run one
+server per state file. The server binds to all IPv4 interfaces on `0.0.0.0`.
+Use a trusted network for direct HTTP connections. With an SSH tunnel
+(`ssh -N -L 8212:127.0.0.1:8212 coordinator-host`), replace the host in the invite URL with
+`127.0.0.1` and keep the full fragment after `#`.
 
 | Team size | Participant 1 | Participant 2 | Participant 3 | Participant 4 | Participant 5 |
 | --- | --- | --- | --- | --- | --- |
@@ -68,14 +69,13 @@ to loopback. For a remote coordinator, forward port 8212 over SSH:
 
 ## 2. Prepare the contribution and open a PR
 
-Set `B2_2_TOKEN` to the coordinator-issued sync token without putting it in shell history.
-This token only authenticates requests to the local coordinator. Use a clean personal clone
-with your own Git committer identity, `upstream` pointing at the approved team repository and
-`origin` at your personal fork. Use the URL printed by the coordinator:
+Use a clean personal clone with your own Git committer identity, `upstream` pointing at the approved
+team repository and `origin` at your personal fork. Paste the full invite URL when `read` waits
+for input to keep it out of shell history. Reuse the same URL for the later `--server` commands.
 
 ```sh
-server=http://127.0.0.1:8212
 git fetch upstream b2-2/submission-plan main:refs/remotes/upstream/main
+IFS= read -r server
 just submit join "$server"
 ```
 
@@ -83,7 +83,7 @@ If the clone lacks the kit, run the Just commands from `coursework/B2-2` in the 
 Set `B2_2_WORKTREE` to the absolute path of your personal clone so the kit stays available as
 the clone switches branches. Run the `git fetch` and `git push` commands in the personal clone.
 
-`join` uses your token to find your participant number. It creates a new branch and rebases
+`join` uses your invite to find your participant number. It creates a new branch and rebases
 your assigned commits in plan order onto the fetched `upstream/main`. It preserves original Git
 authors and records the new head. On conflict, resolve and run `git rebase --continue`, then
 inspect the result and run `just submit record --server "$server" --head HEAD` to sync.

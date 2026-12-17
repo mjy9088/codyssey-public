@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { networkInterfaces } from 'node:os';
 import { parseArgs } from 'node:util';
 import { captureHistory, checkoutPrefix, planBase, planCommits, prepareBranch, publishCourseworkPlan, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
 import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
@@ -11,7 +12,7 @@ const defaultPort = 8212;
 
 const usage = `Usage: just submit <command> [options]
   start   <github-owner>/<github-repo> <number>  (3, 4, or 5)
-  join    URL
+  join    INVITE_URL
   init    --state FILE --repo OWNER/REPO --team-size 3|4|5 --base REF --plan REF
   serve   --state FILE [--port PORT]
   status  --server URL
@@ -20,7 +21,7 @@ const usage = `Usage: just submit <command> [options]
   record  --server URL --head REF [--account LOGIN] [--issue URL] [--pr URL] [--review URL ...]
   export  --state FILE --history REF [--conflict URL] [--troubleshooting URL]
 
-Client commands require B2_2_TOKEN. Serve binds only to 127.0.0.1.
+Client commands use the participant's invite URL. Serve binds to 0.0.0.0.
 Prepare rebases selected commits locally. After you push to your own fork, pr uses your gh account.
 Export writes the index to stdout. See SUBMISSION.md for the complete workflow.`;
 
@@ -52,8 +53,17 @@ function number(value, label) {
 }
 
 async function serve(path, port) {
-  const server = await listen(path, port);
-  console.log(`http://127.0.0.1:${server.address().port}`);
+  const { server, tokens } = await listen(path, port);
+  const boundPort = server.address().port;
+  console.log(`http://127.0.0.1:${boundPort}`);
+  const hosts = Object.values(networkInterfaces()).flat()
+    .filter(({ family, internal }) => family === 'IPv4' && !internal).map(({ address }) => address);
+  console.log('Private invite URLs. Share each participant’s own URL with them.');
+  for (const [participant, token] of Object.entries(tokens)) {
+    for (const host of new Set(participant === '1' || !hosts.length ? ['127.0.0.1'] : hosts)) {
+      console.log(`Participant ${participant}: http://${host}:${boundPort}/#${token}`);
+    }
+  }
 }
 
 async function start(repository, teamSize) {
@@ -63,7 +73,6 @@ async function start(repository, teamSize) {
   rolesFor(teamSize, 1);
   withStateInitialization(statePath, () => initializeSession(repository, teamSize));
   await serve(statePath, defaultPort);
-  console.log(`Share each participant's own token privately from ${statePath}.`);
 }
 
 function initializeSession(repository, teamSize) {
@@ -119,15 +128,15 @@ async function main([command, ...args]) {
     return start(args[0], number(args[1], 'team-size'));
   }
   if (command === 'join') {
-    if (args.length !== 1) throw new Error('usage: just submit join URL');
-    const client = coordinator(args[0], process.env.B2_2_TOKEN);
+    if (args.length !== 1) throw new Error('usage: just submit join INVITE_URL');
+    const client = coordinator(args[0]);
     const status = await client.status();
-    if (status.participant === 1) throw new Error('join requires a team member token (participants 2–5)');
+    if (status.participant === 1) throw new Error('join requires a team member invite URL (participants 2–5)');
     return prepare(client, status, status.participant, 'refs/remotes/upstream/main');
   }
   const values = options(command, args);
   const get = (name) => required(values, name);
-  const connect = () => coordinator(get('server'), process.env.B2_2_TOKEN);
+  const connect = () => coordinator(get('server'));
 
   switch (command) {
     case 'init': {

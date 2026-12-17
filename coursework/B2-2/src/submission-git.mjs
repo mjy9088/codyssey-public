@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commitRole, isOid, participantBranch, rolesFor } from './submission-plan.mjs';
-import { participantEnvironment } from './submission-process.mjs';
 
 const entry = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
 const git = (...args) => runGit(args).stdout;
@@ -12,7 +11,7 @@ const credential = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh aut
 const githubRemote = (repository) => `https://github.com/${repository}.git`;
 
 function runGit(args, options = {}) {
-  const result = spawnSync('git', args, { encoding: 'utf8', env: participantEnvironment(), ...options });
+  const result = spawnSync('git', args, { encoding: 'utf8', ...options });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(result.stderr?.trim() || `git ${args[0]} failed`);
   return result;
@@ -151,7 +150,7 @@ export function prepareBranch(plan, participant, ontoRef) {
       '--reapply-cherry-picks', '--empty=stop', '--onto', onto, base], {
       stdio: ['inherit', 'inherit', 'inherit'],
       env: {
-        ...participantEnvironment(),
+        ...process.env,
         GIT_SEQUENCE_EDITOR: '"$B2_NODE" "$B2_ENTRY" _select',
         B2_NODE: process.execPath,
         B2_ENTRY: entry,

@@ -116,15 +116,21 @@ async function server(t, { dir, env }) {
     processHandle.kill();
     await exited;
   });
-  return Promise.race([
-    once(lines, 'line').then(([url]) => url),
-    exited.then(() => { throw new Error('coordinator stopped before listening'); }),
-  ]);
+  const invites = {};
+  for await (const line of lines) {
+    const invite = /^Participant ([1-3]): (http:\/\/\S+)$/.exec(line);
+    if (!invite) continue;
+    const url = new URL(invite[2]);
+    url.hostname = 'localhost';
+    invites[invite[1]] = url.href;
+    if (Object.keys(invites).length === 3) return invites;
+  }
+  throw new Error('coordinator stopped before printing invitations');
 }
 
 test('selective rebase, authenticated progress, and deterministic submission', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
-  const { dir, env, git, run, commit } = f;
+  const { dir, git, run, commit } = f;
   const base = commit('base.txt', 'base', 'Start team repository');
   git('switch', '-c', 'plan');
   const role2 = commit('two.txt', 'two', 'Slot two', 'B2-2-Role: 2');
@@ -135,21 +141,20 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   const updated = commit('upstream.txt', 'upstream', 'Advance target');
   git('update-ref', 'refs/remotes/upstream/main', updated);
   await run('init', ...settings, '--base', base, '--plan', 'plan');
-  const url = await server(t, f);
-  const client = ['--server', url];
-  await assert.rejects(run('status', ...client), /B2_2_TOKEN/);
+  const invites = await server(t, f);
+  const client = ['--server', invites[2]];
+  const address = new URL(invites[2]).origin;
+  await assert.rejects(run('join', address), /complete coordinator-issued invite URL/);
+  await assert.rejects(run('join', `${address}/#${'0'.repeat(64)}`), /coordinator 401/);
   const { tokens } = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'));
-  env.B2_2_TOKEN = tokens[1];
-  await assert.rejects(run('join', url), /team member token/);
-  env.B2_2_TOKEN = tokens[3];
-  await assert.rejects(run('prepare', ...client, '--participant', '2', '--onto', 'main'), /403/);
+  await assert.rejects(run('join', invites[1]), /team member invite URL/);
+  await assert.rejects(run('prepare', '--server', invites[3], '--participant', '2', '--onto', 'main'), /403/);
   assert.equal(git('branch', '--list', 'feature/b2-2/participant-2'), '');
   await assert.rejects(run('pr', ...client, '--title', 'Test preflight', '--body', 'No branch'), /prepare and record/);
-  env.B2_2_TOKEN = tokens[2];
   writeFileSync(join(dir, 'dirty.txt'), 'dirty');
   await assert.rejects(run('prepare', ...client, '--participant', '2', '--onto', 'main'), /clean/);
   rmSync(join(dir, 'dirty.txt'));
-  const { stdout } = await run('join', url);
+  const { stdout } = await run('join', invites[2]);
   assert.match(stdout, /feature\/b2-2\/participant-2/);
   const head = git('rev-parse', 'HEAD');
   assert.equal(git('rev-parse', 'HEAD~2'), updated);
@@ -169,7 +174,7 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   const review = `${repo}/pull/9#pullrequestreview-12`;
   await assert.rejects(run('record', ...client, '--head', 'HEAD', '--issue', `${repo}/issues/1`,
     '--pr', 'https://github.com/example/wrong/pull/2', '--review', review), /same GitHub repository/);
-  const record = (account, n) => run('record', ...client, '--head', head, '--account', account,
+  const record = (account, n) => run('record', '--server', invites[n], '--head', head, '--account', account,
     '--issue', `${repo}/issues/${n}`, '--pr', `${repo}/pull/${n}`, '--review', review);
   await record('fixture-two', 2);
   const render = (...args) => run('export', '--state', 'state.json', '--history', head, ...args);
@@ -179,9 +184,7 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   assert.match(first, /Slot four/);
   assert.equal((await render()).stdout, first);
   assert.ok(!first.includes(tokens[2]));
-  env.B2_2_TOKEN = tokens[1];
   await record('fixture-one', 1);
-  env.B2_2_TOKEN = tokens[3];
   await record('fixture-three', 3);
   const { stdout: complete } = await render('--conflict', `${repo}/blob/${head}/conflicts.md`,
     '--troubleshooting', `${repo}/pull/3#issuecomment-124`);
@@ -191,7 +194,7 @@ test('selective rebase, authenticated progress, and deterministic submission', {
 
 test('invalid trailers fail before state creation; conflicts never record success', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
-  const { dir, env, git, run, commit } = f;
+  const { git, run, commit } = f;
   const base = commit('shared.txt', 'base', 'Start');
   git('switch', '-c', 'bad');
   commit('shared.txt', 'invalid', 'Bad trailer', 'B2-2-Role: 1');
@@ -203,8 +206,7 @@ test('invalid trailers fail before state creation; conflicts never record succes
   git('switch', 'main');
   commit('shared.txt', 'target', 'Conflicting upstream change');
   await run('init', ...settings, '--base', base, '--plan', 'plan');
-  const url = await server(t, f);
-  env.B2_2_TOKEN = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8')).tokens[2];
+  const url = (await server(t, f))[2];
   await assert.rejects(run('prepare', '--server', url, '--participant', '2', '--onto', 'main'), /git rebase --continue/);
   assert.ok(git('ls-files', '-u'));
   const snapshot = JSON.parse((await run('status', '--server', url)).stdout);
