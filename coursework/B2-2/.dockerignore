@@ -5,6 +5,8 @@
 !tests/**
 !scripts/
 !scripts/submission.mjs
+!submission/
+!submission/**
 !verify/
 !verify/**
 **/.git

@@ -1,0 +1,11 @@
+{
+  "baselineCommit": "Initialize text normalization project",
+  "roleCommit": "test: add normalization case for participant {participant}",
+  "issueTitle": "Cover text normalization case {participant}",
+  "issueBody": "Add an input and expected result that exercise whitespace and case normalization.",
+  "pullTitle": "Test text normalization case {participant}",
+  "pullBody": "Add a normalization fixture for participant {participant}. Run the tests with `node --test`.",
+  "approvalBody": "Review of \"{title}\"\n\n{notes}",
+  "caseInput": "  Sample\t TEXT   {participant}  ",
+  "caseExpected": "sample text {participant}"
+}

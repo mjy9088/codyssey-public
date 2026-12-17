@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { render } from './submission-git.mjs';
 
 const gh = (...args) => execFileSync('gh', args, { encoding: 'utf8' }).trim();
 
@@ -55,12 +56,36 @@ export function closeOpenWork(repository) {
   }
 }
 
-export function openSubmission(repository, participant, branch) {
-  const title = `B2-2 participant ${participant}`;
+export function openIssue(repository, participant, metadata) {
+  const values = { participant };
+  return gh('issue', 'create', '--repo', `github.com/${repository}`,
+    '--title', render(metadata.issueTitle, values), '--body', render(metadata.issueBody, values));
+}
+
+export function openPull(repository, participant, branch, issue, metadata) {
+  const values = { participant };
+  const body = `${render(metadata.pullBody, values)}\n\nCloses #${issue}`;
+  return gh('pr', 'create', '--repo', `github.com/${repository}`, '--base', 'main', '--head', branch,
+    '--title', render(metadata.pullTitle, values), '--body', body);
+}
+
+export function inspectPeerPull(repository, number) {
   const target = `github.com/${repository}`;
-  const issue = gh('issue', 'create', '--repo', target, '--title', title, '--body', title);
-  const number = issue.split('/').at(-1);
-  const pull = gh('pr', 'create', '--repo', target, '--base', 'main', '--head', branch,
-    '--title', title, '--body', `Closes #${number}`);
-  return { issue, pull };
+  const login = gh('api', '--hostname', 'github.com', 'user', '--jq', '.login');
+  const pull = JSON.parse(gh('pr', 'view', String(number), '--repo', target,
+    '--json', 'author,headRefOid,state,title'));
+  if (pull.state !== 'OPEN' || pull.author?.login?.toLowerCase() === login.toLowerCase()) return null;
+  const diff = gh('pr', 'diff', String(number), '--repo', target);
+  return { ...pull, diff };
+}
+
+export function approvePeerPull(repository, number, pull, notes, metadata) {
+  const current = JSON.parse(gh('pr', 'view', String(number), '--repo', `github.com/${repository}`,
+    '--json', 'headRefOid,state'));
+  if (current.state !== 'OPEN' || current.headRefOid !== pull.headRefOid) {
+    throw new Error(`PR #${number} changed after its diff was displayed`);
+  }
+  return gh('api', '--hostname', 'github.com', `repos/${repository}/pulls/${number}/reviews`,
+    '--method', 'POST', '-f', 'event=APPROVE', '-f', `commit_id=${pull.headRefOid}`,
+    '-f', `body=${render(metadata.approvalBody, { title: pull.title, notes })}`, '--jq', '.html_url');
 }

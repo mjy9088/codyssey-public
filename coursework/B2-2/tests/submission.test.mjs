@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFile as execFileCallback, execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { listen } from '../src/submission-sync.mjs';
+import { listen, joinCoordinator } from '../src/submission-sync.mjs';
 
 const execFile = promisify(execFileCallback);
 const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
@@ -41,9 +42,8 @@ test('reset and two joins work with an already configured Git and gh environment
   git('add', 'old.txt');
   git('commit', '-qm', 'Old baseline');
   git('push', '-q', remote, 'HEAD:main', 'HEAD:feature/obsolete');
-  writeFileSync(join(project, 'alpha.txt'), 'alpha\n');
-  writeFileSync(join(project, 'beta.txt'), 'beta\n');
-  writeFileSync(join(project, 'gamma.txt'), 'gamma\n');
+  cpSync(fileURLToPath(new URL('../submission', import.meta.url)), join(project, 'submission'), { recursive: true });
+  writeFileSync(join(project, 'internal.txt'), 'not a submission file\n');
   git('add', 'coursework/B2-2');
   git('commit', '-qm', 'Coursework snapshot');
 
@@ -58,11 +58,18 @@ const state = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path)) : {
     { id: 10, name: 'B2-2 PR-only main', source: 'example/team', enforcement: 'disabled' },
     { id: 11, name: 'Unrelated rule', source: 'example/team', enforcement: 'active' }
   ],
-  ruleChanges: []
+  ruleChanges: [],
+  reviewEvents: []
 };
 const target = 'https://github.com/example/team';
 const ref = args.find((arg) => arg.startsWith('repos/example/team/'));
-if (args[0] === 'api' && ref) {
+if (args.includes('user')) console.log(process.env.MOCK_GITHUB_LOGIN);
+else if (args[1] === 'view') {
+  const pull = state.pulls.find(({ number }) => number === Number(args[2]));
+  console.log(JSON.stringify({ author: { login: pull.login }, headRefOid: pull.oid, state: 'OPEN', title: pull.title }));
+} else if (args[1] === 'diff') {
+  console.log('diff for reviewed case');
+} else if (args[0] === 'api' && ref) {
   const [, , , kind, number] = ref.split('/');
   if (kind === 'rulesets') {
     if (args.includes('GET')) {
@@ -75,6 +82,15 @@ if (args[0] === 'api' && ref) {
       state.rulesets.push({ ...rule, source: 'example/team', id: 12 + state.ruleChanges.length });
       state.ruleChanges.push('create');
     } else process.exit(2);
+  } else if (ref.endsWith('/reviews') && args.includes('POST')) {
+    const pull = state.pulls.find((item) => item.number === Number(number));
+    if (pull.login === process.env.MOCK_GITHUB_LOGIN) process.exit(2);
+    state.reviewEvents.push({
+      number: Number(number),
+      login: process.env.MOCK_GITHUB_LOGIN,
+      fields: args.filter((arg) => /^(body|commit_id|event)=/.test(arg))
+    });
+    console.log(target + '/pull/' + number + '#pullrequestreview-1');
   } else if (args.includes('GET')) {
     console.log(JSON.stringify([(kind === 'issues' ? [...state.issues, ...state.pulls] : state.pulls)
       .filter((item) => item.state === 'open')]));
@@ -89,7 +105,10 @@ if (args[0] === 'api' && ref) {
   if (args[0] === 'pr') {
     record.pull_request = {};
     record.head = args[args.indexOf('--head') + 1];
+    record.title = args[args.indexOf('--title') + 1];
     record.body = args[args.indexOf('--body') + 1];
+    record.login = process.env.MOCK_GITHUB_LOGIN;
+    record.oid = String(number).repeat(40);
   }
   list.push(record);
   console.log(target + (args[0] === 'issue' ? '/issues/' : '/pull/') + number);
@@ -103,7 +122,7 @@ const state = JSON.parse(fs.readFileSync(process.env.MOCK_GITHUB_STATE, 'utf8'))
 const active = state.rulesets.some((rule) => rule.name === 'B2-2 PR-only main' && rule.enforcement === 'active');
 for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   const ref = line.split(' ')[2];
-  if ((ref === 'refs/heads/main' && active) || (ref === 'refs/heads/b2-2/submission-plan' && !active)) {
+  if ((ref === 'refs/heads/main' && active) || (ref === 'refs/heads/submission-plan' && !active)) {
     process.exit(1);
   }
 }
@@ -128,20 +147,48 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   const { stdout } = await reset();
   const plan = JSON.parse(stdout);
   assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'),
-    'refs/heads/b2-2/submission-plan\nrefs/heads/main');
-  assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'main'), '');
-  assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'b2-2/submission-plan'),
-    'alpha.txt\nbeta.txt\ngamma.txt');
+    'refs/heads/main\nrefs/heads/submission-plan');
+  assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'main'),
+    'README.md\ncases\ntext.mjs\ntext.test.mjs');
+  assert.equal(git('--git-dir', remote, 'log', '-2', '--format=%(trailers:key=Role,valueonly)', 'submission-plan'),
+    'participant-3\n\nparticipant-2');
+  git('fetch', '-q', remote, 'main', 'submission-plan');
+  let parent = git('--git-dir', remote, 'rev-parse', 'main');
+  for (const role of [2, 3]) {
+    const tree = git('--git-dir', remote, 'rev-parse', `submission-plan~${3 - role}^{tree}`);
+    parent = git('commit-tree', tree, '-p', parent, '-m', 'Rewrite subject', '-m', `Role: participant-${role}`);
+  }
+  git('push', '-q', remote, `+${parent}:submission-plan`);
 
   const server = await listen(() => plan, 0);
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const url = `http://127.0.0.1:${server.address().port}`;
-  assert.match((await execFile(process.execPath, [cli, 'join', url], { cwd: project, env })).stdout, /\/pull\/2/);
-  assert.match((await execFile(process.execPath, [cli, 'join', url], { cwd: project, env })).stdout, /\/pull\/3/);
-  await assert.rejects(execFile(process.execPath, [cli, 'join', url], { cwd: project, env }), /all team member slots are taken/);
+  const run = (login) => execFile(process.execPath, [cli, 'join', url], {
+    cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: login },
+  });
+  const first = run('author-one');
+  await Promise.race([once(first.child.stdout, 'data'), first]);
+  const [a, b] = await Promise.all([first, run('author-two')]);
+  assert.match(a.stdout, /\/pull\/2/);
+  assert.match(a.stdout, /PR #3 still needs a review/);
+  assert.match(b.stdout, /\/pull\/3/);
+  assert.match(b.stdout, /PR #2 still needs a review/);
+  await assert.rejects(run('late'), /all team member slots are taken/);
 
-  assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'feature/b2-2/participant-2'), 'alpha.txt\ngamma.txt');
-  assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'feature/b2-2/participant-3'), 'beta.txt');
+  assert.equal(git('--git-dir', remote, 'ls-tree', '-r', '--name-only', 'feature/participant-2'),
+    'README.md\ncases/baseline.json\ncases/participant-2.json\ntext.mjs\ntext.test.mjs');
+  assert.equal(git('--git-dir', remote, 'ls-tree', '-r', '--name-only', 'feature/participant-3'),
+    'README.md\ncases/baseline.json\ncases/participant-3.json\ntext.mjs\ntext.test.mjs');
+
+  await execFile(process.execPath, ['--input-type=module', '-e', `
+    import assert from 'node:assert/strict';
+    const { inspectPeerPull, approvePeerPull } = await import(process.argv[1]);
+    const metadata = JSON.parse(process.argv[2]);
+    assert.equal(inspectPeerPull('example/team', 2), null);
+    const pull = inspectPeerPull('example/team', 3);
+    assert.match(pull.diff, /reviewed case/);
+    approvePeerPull('example/team', 3, pull, 'Verified the mixed whitespace fixture.', metadata);
+  `, githubAdapter, JSON.stringify(plan.metadata)], { cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: 'author-one' } });
   const github = JSON.parse(readFileSync(state, 'utf8'));
   assert.deepEqual(github.ruleChanges, ['delete 10', 'create', 'delete 13', 'create']);
   assert.deepEqual(github.rulesets.find((rule) => rule.id === 11),
@@ -154,7 +201,46 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   assert.equal(github.issues[0].state, 'closed');
   assert.equal(github.pulls[0].state, 'closed');
   assert.deepEqual(github.pulls.slice(1).map(({ head, body }) => [head, body]), [
-    ['feature/b2-2/participant-2', 'Closes #2'],
-    ['feature/b2-2/participant-3', 'Closes #3'],
+    ['feature/participant-2', 'Add a normalization fixture for participant 2. Run the tests with `node --test`.\n\nCloses #2'],
+    ['feature/participant-3', 'Add a normalization fixture for participant 3. Run the tests with `node --test`.\n\nCloses #3'],
+  ]);
+});
+
+test('coordinator reviews the single contributor when the team has two members', async (t) => {
+  const events = [];
+  const server = await listen(() => ({ repository: 'example/team', members: 1, metadata: {} }), 0,
+    (_repository, pull) => events.push(['coordinator review', pull]));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  await joinCoordinator(`http://127.0.0.1:${server.address().port}`, (task) => {
+    events.push([task.kind, task.participant ?? task.number]);
+    if (task.kind === 'issue') return 4;
+    if (task.kind === 'pull') return 5;
+  });
+  assert.deepEqual(events, [['assigned', 2], ['issue', undefined], ['pull', 4], ['coordinator review', 5]]);
+});
+
+test('the coordinator schedules issue, PR, and peer approval across four contributors', async (t) => {
+  const events = [];
+  const server = await listen(() => ({ repository: 'example/team', members: 4, metadata: {} }), 0);
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  await Promise.all(Array.from({ length: 4 }, () => {
+    let participant;
+    return joinCoordinator(url, (task) => {
+      if (task.kind === 'assigned') {
+        participant = task.participant;
+        return;
+      }
+      events.push([task.kind, participant, task.number]);
+      if (task.kind === 'issue') return 100 + participant;
+      if (task.kind === 'pull') return 200 + participant;
+    });
+  }));
+  assert.deepEqual(events, [
+    ['issue', 2, undefined], ['pull', 2, 102],
+    ['issue', 3, undefined], ['pull', 3, 103],
+    ['issue', 4, undefined], ['pull', 4, 104],
+    ['issue', 5, undefined], ['pull', 5, 105],
+    ['review', 2, 203], ['review', 3, 204], ['review', 4, 205], ['review', 5, 202],
   ]);
 });
