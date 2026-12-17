@@ -101,23 +101,25 @@ authors and records the new head. On conflict, resolve and run `git rebase --con
 inspect the result and run `just submit record --server "$server" --head HEAD` to sync.
 After a failed or aborted rebase, `join` can retry an existing participant branch that still points
 at the original plan. If the branch has other commits, inspect it before retrying or record its
-completed head manually. Once the local head is ready, `join` pushes the participant branch,
+completed head manually. Once the local head is ready, `join` pushes the participant branch to
+the shared team repository,
 creates a tracking issue and opens a PR against `main` using the signed-in `gh` account.
+Each participant needs write access to that repository.
 The PR closes its linked issue when merged. If `join` detects an earlier publication for this
 participant, it closes every open PR and issue in the team repository before publishing a fresh
 pair. This repository-wide cleanup requires an administrator account and preserves discussion
 history. A merged submission is returned as-is. HTTP retries for writing coordinator progress
 resend the same record. Use `just submit join "$server" --local` to prepare locally without publishing.
 
-Inspect the commits and run the team's checks before explicitly publishing to your fork. Substitute
-your own branch number; the fork must have the same repository name as the team repository.
+For manual publication, inspect the commits, run the team's checks, and push your feature branch
+to the same team repository. Substitute the team repository and your participant number:
 
 ```sh
-git push origin feature/b2-2/participant-2
+git push https://github.com/example/b2-2-team.git feature/b2-2/participant-2
 just submit pr --server "$server" --title "$pr_title" --body "$pr_body" --issue "$issue_url"
 ```
 
-For manual publication, `pr` uses the signed-in `gh` account, checks the fork branch against the
+For manual publication, `pr` uses the signed-in `gh` account, checks the team feature branch against the
 recorded head, opens a linked PR against the team's `main`, and syncs its URL. For additional
 contributions, create a separate issue and open a PR with a closing reference such as
 `Closes #42`. Team members carry out the reviews and merges on GitHub.

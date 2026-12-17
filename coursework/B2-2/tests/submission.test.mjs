@@ -158,9 +158,9 @@ test('joining again closes all open repository work before publishing a new pair
   const url = await server(t, f);
   await run('join', url, '--local');
 
-  const remote = join(dir, 'fork.git');
+  const remote = join(dir, 'team.git');
   git('init', '--bare', '-b', 'main', remote);
-  git('config', `url.${remote}.insteadOf`, 'https://github.com/fixture-member/fixture.git');
+  git('config', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
   mkdirSync(join(dir, 'bin'));
   env.PATH = join(dir, 'bin') + delimiter + env.PATH;
   env.FIXTURE_GH_STATE = join(dir, 'github.json');
@@ -181,6 +181,9 @@ else if (args.includes('repos/example/fixture') && args.includes('.default_branc
 else if (args.includes('repos/example/fixture') && args.includes('.permissions.admin')) {
   console.log(process.env.FIXTURE_DENY_ADMIN ? 'false' : 'true');
 }
+else if (args.includes('repos/example/fixture') && args.includes('.permissions.push')) {
+  console.log(process.env.FIXTURE_DENY_WRITE ? 'false' : 'true');
+}
 else if (args.includes('repos/example/fixture/rulesets') && args.includes('POST')) {
   state.ruleset = { ...JSON.parse(fs.readFileSync(0, 'utf8')), id: 42, source: 'example/fixture' };
   save();
@@ -188,13 +191,12 @@ else if (args.includes('repos/example/fixture/rulesets') && args.includes('POST'
   console.log(JSON.stringify([state.ruleset ? [state.ruleset] : []]));
 } else if (args.includes('repos/example/fixture/rulesets/42')) console.log(JSON.stringify(state.ruleset));
 else if (args.includes('repos/example/fixture/pulls')) {
+  if (args.some((arg) => arg.startsWith('head=')) && !args.includes('head=example:feature/b2-2/participant-2')) process.exit(2);
   const pulls = args.some((arg) => arg.startsWith('head='))
     ? state.pulls.filter((pull) => pull.head.sha === process.env.FIXTURE_HEAD)
     : state.pulls.filter((pull) => pull.state === 'open');
   console.log(JSON.stringify([pulls]));
 }
-else if (args.includes('repos/fixture-member/fixture')) console.log('example/fixture');
-else if (args[0] === 'repo' && args[1] === 'fork') {}
 else if (args.includes('repos/example/fixture/issues')) {
   const issues = args.includes('state=open') ? state.issues.filter((issue) => issue.state === 'open') : state.issues;
   console.log(JSON.stringify([issues]));
@@ -211,6 +213,7 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   save();
   console.log(issue.html_url);
 } else if (args[0] === 'pr' && args[1] === 'create') {
+  if (args[args.indexOf('--head') + 1] !== 'feature/b2-2/participant-2') process.exit(2);
   if (!state.failures) {
     state.failures++;
     save();
@@ -229,6 +232,9 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   await execFile(process.execPath, ['--input-type=module', '-e',
     'const { protectMain } = await import(process.argv[1]); protectMain("example/fixture"); protectMain("example/fixture");',
     adapter], { cwd: dir, env });
+  env.FIXTURE_DENY_WRITE = '1';
+  await assert.rejects(run('join', url), /needs write access/);
+  delete env.FIXTURE_DENY_WRITE;
   await assert.rejects(run('join', url), /pr create/);
   env.FIXTURE_DENY_ADMIN = '1';
   await assert.rejects(run('join', url), /requires administrator access/);
@@ -251,6 +257,7 @@ else if (args[0] === 'issue' && args[1] === 'create') {
   assert.equal(github.ruleset.rules[0].parameters.required_approving_review_count, 1);
   const status = JSON.parse((await run('status', '--server', url)).stdout);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/feature/b2-2/participant-2'), status.progress[2].head);
+  assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads/main'), '');
   assert.equal(status.progress[2].pullRequest, 'https://github.com/example/fixture/pull/3');
 });
 

@@ -93,10 +93,9 @@ export function createPullRequest({ repository, branch, head, title, body, issue
   body = linkedBody(repository, issue, body);
   const login = gh('api', '--hostname', 'github.com', 'user', '--jq', '.login');
   if (!isAccount(login)) throw new Error('could not identify the authenticated GitHub account');
-  const fork = `${login}/${repository.split('/')[1]}`;
-  const actual = gh('api', '--hostname', 'github.com', `repos/${fork}/git/ref/heads/${branch}`, '--jq', '.object.sha');
-  if (actual !== head) throw new Error(`push the recorded commit ${head} to ${fork}:${branch} before opening a PR`);
-  const url = gh('pr', 'create', '--repo', `github.com/${repository}`, '--base', 'main', '--head', `${login}:${branch}`,
+  const actual = githubApi(`repos/${repository}/git/ref/heads/${branch}`, '--jq', '.object.sha');
+  if (actual !== head) throw new Error(`push the recorded commit ${head} to ${repository}:${branch} before opening a PR`);
+  const url = gh('pr', 'create', '--repo', `github.com/${repository}`, '--base', 'main', '--head', branch,
     `--title=${title}`, `--body=${body}`);
   return progressRecord(repository, { head, account: login, issue, pullRequest: url });
 }
@@ -113,11 +112,9 @@ export function publishParticipant({ plan, participant, prepared, reportCleanup 
 
   const branch = participantBranch(participant);
   const target = `github.com/${repository}`;
-  const [owner, name] = repository.split('/');
-  const source = owner.toLowerCase() === login.toLowerCase() ? repository : `${login}/${name}`;
-  const api = (...args) => gh('api', '--hostname', 'github.com', ...args);
+  const [owner] = repository.split('/');
   const existingPulls = listGitHubItems(`repos/${repository}/pulls`,
-    '-f', `head=${login}:${branch}`, '-f', 'base=main', '-f', 'state=all');
+    '-f', `head=${owner}:${branch}`, '-f', 'base=main', '-f', 'state=all');
   const marker = `<!-- B2-2 plan ${tip} participant ${participant} -->`;
   const issues = listGitHubItems(`repos/${repository}/issues`,
     '-f', `creator=${login}`, '-f', 'state=all');
@@ -132,18 +129,14 @@ export function publishParticipant({ plan, participant, prepared, reportCleanup 
   if (!retry && existingPulls.some((pull) => pull.state === 'open')) {
     throw new Error('an open PR already uses this branch for a different commit');
   }
-  if (source !== repository) {
-    gh('repo', 'fork', target, '--clone=false', '--remote=false');
-    const parent = api(`repos/${source}`, '--jq', '.parent.full_name');
-    if (parent.toLowerCase() !== repository.toLowerCase()) {
-      throw new Error(`${source} is not a direct fork of ${repository}`);
-    }
+  if (githubApi(`repos/${repository}`, '--jq', '.permissions.push') !== 'true') {
+    throw new Error(`GitHub account ${login} needs write access to ${repository} to publish ${branch}`);
   }
   if (retry) {
     reportCleanup(closeOpenRepositoryWork(repository));
     prepared = { head, account: prepared.account };
   }
-  pushParticipant(source, branch, head);
+  pushParticipant(repository, branch, head);
   const title = `B2-2 participant ${participant} submission`;
   const issue = gh('issue', 'create', '--repo', target,
     `--title=${title}`, `--body=Track the assigned B2-2 changes for review.\n\n${marker}`);
@@ -151,7 +144,7 @@ export function publishParticipant({ plan, participant, prepared, reportCleanup 
   const body = linkedBody(repository, record.issue,
     '## What\nApply the assigned B2-2 contribution commits.\n\n## Why\nReview the assigned work before merging into main.\n\n## How to verify\nInspect the changed files and run the relevant B2-2 checks.');
   const pullRequest = gh('pr', 'create', '--repo', target, '--base', 'main',
-    '--head', source === repository ? branch : `${login}:${branch}`,
+    '--head', branch,
     `--title=${title}`, `--body=${body}`);
   return progressRecord(repository, { ...record, pullRequest });
 }
