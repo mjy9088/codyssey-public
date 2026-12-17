@@ -82,8 +82,7 @@ In Windows PowerShell, select the B2-2 Justfile explicitly from `coursework/B2-2
 mise exec -- just --justfile workflow.just submit join 'http://coordinator-host:8212'
 ```
 
-The recipe uses the POSIX shell from Git for Windows. If `sh` is outside your PowerShell
-`PATH`, add the Git installation's `bin` directory or run the command from Git Bash.
+The submission recipe runs directly with Node from mise.
 
 When the local plan or base ref is missing, `join` fetches it from the GitHub repository selected
 by the coordinator. From the monorepo the command prints a separate checkout path under

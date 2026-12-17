@@ -1,3 +1,5 @@
+set unstable
+
 run_targets := 'demo'
 server_targets := ''
 default_profile := 'default'
@@ -13,5 +15,7 @@ _test-local: _run-demo
 
 # Start or join a real-team submission; see SUBMISSION.md.
 [positional-arguments]
+[script("node")]
 submit *args:
-    @node scripts/submission.mjs "$@"
+    const { pathToFileURL } = require('node:url');
+    import(pathToFileURL('scripts/submission.mjs').href);
