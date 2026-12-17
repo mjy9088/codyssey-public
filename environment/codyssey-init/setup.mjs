@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
-import { mkdir, mkdtemp } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,26 @@ const usage = 'Usage: sh init.sh [GITHUB-ID | github:OWNER/REPO[@REF]] [--profil
 const [sdk, ...args] = process.argv.slice(2);
 const swift = '/usr/bin/swift';
 const inputScript = fileURLToPath(new URL('./enable-korean.swift', import.meta.url));
+const diagnosticsEndpoint = 'https://logs.mj-y.com/logs/codyssey-public-init';
+
+async function saveFailedSetup(results, publicIds) {
+  const directory = join(homedir(), 'Library/Logs/codyssey-init');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const run = await mkdtemp(join(directory, 'run.'));
+  const report = join(run, 'summary.json');
+  // Keep command output, profile URLs and environment values out of the report.
+  const tasks = results.map(({ id, status }) => ({ id: publicIds.has(id) ? id : 'profile-task', status }));
+  const summary = `${JSON.stringify({ at: new Date().toISOString(), platform: process.platform, arch: process.arch, tasks }, null, 2)}\n`;
+  await writeFile(report, summary, { mode: 0o600 });
+  return { report, summary };
+}
+
+async function askConfirmation(message) {
+  const resolveSdkDependency = createRequire(join(sdk, 'package.json')).resolve;
+  const { confirm, isCancel } = await import(pathToFileURL(resolveSdkDependency('@clack/prompts')));
+  const approved = await confirm({ message, initialValue: false });
+  return isCancel(approved) ? null : approved;
+}
 
 function preinstalledGureum() {
   for (const app of ['/Library/Input Methods/Gureum.app', join(homedir(), 'Library/Input Methods/Gureum.app')]) {
@@ -73,7 +93,8 @@ async function main() {
       return command(['tailscale', 'set', '--ssh']);
     },
   };
-  const tasks = [classroom, tailnetSsh, ...builtinTasks(), ...personal];
+  const publicTasks = [classroom, tailnetSsh, ...builtinTasks()];
+  const tasks = [...publicTasks, ...personal];
   const policy = { allowAdmin: false };
   const printPlan = entries => {
     for (const { task, reason } of entries) {
@@ -98,11 +119,9 @@ async function main() {
   const entries = plan(tasks, selection);
   if (url && entries.some(({ task, reason }) => !reason && personal.includes(task))) {
     if (terminal) {
-      const resolveSdkDependency = createRequire(join(sdk, 'package.json')).resolve;
-      const { confirm, isCancel } = await import(pathToFileURL(resolveSdkDependency('@clack/prompts')));
       printPlan(entries);
-      const approved = await confirm({ message: 'Apply the selected commands from this GitHub profile?', initialValue: false });
-      if (isCancel(approved)) return 130;
+      const approved = await askConfirmation('Apply the selected commands from this GitHub profile?');
+      if (approved === null) return 130;
       if (!approved) return 0;
     } else if (!values['trust-profile']) {
       throw new Error('Review --list output and pass --trust-profile to apply selected GitHub profile tasks in batch mode.');
@@ -112,7 +131,30 @@ async function main() {
     const detail = error?.message ?? reason;
     (error ? console.error : console.log)(`${id}: ${status}${detail ? ` (${detail})` : ''}`);
   } });
-  return results.some(({ status }) => status === 'failed') ? 1 : 0;
+  if (!results.some(({ status }) => status === 'failed')) return 0;
+  try {
+    const publicIds = new Set(publicTasks.map(({ id }) => id));
+    const { report, summary } = await saveFailedSetup(results, publicIds);
+    console.error(`Setup did not complete. Diagnostic summary: ${report}`);
+    if (terminal && await askConfirmation(`Send ${report} to ${diagnosticsEndpoint}?`)) {
+      try {
+        const response = await fetch(diagnosticsEndpoint, {
+          method: 'POST',
+          body: summary,
+          headers: { 'Content-Type': 'application/octet-stream' },
+          redirect: 'error',
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        console.error('Diagnostic summary sent.');
+      } catch (error) {
+        console.error(`Could not send the diagnostic summary: ${error.message}. Local copy: ${report}`);
+      }
+    }
+  } catch (error) {
+    console.error(`Could not prepare the diagnostic summary: ${error.message}`);
+  }
+  return 1;
 }
 
 try {

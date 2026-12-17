@@ -8,9 +8,9 @@ import subprocess
 import time
 
 
-def read_frame(vmcli, vmx, recognizer, image, user):
+def read_frame(vmcli, vmx, recognizer, image, user, *, timeout=15):
     image.unlink(missing_ok=True)
-    subprocess.run([vmcli, vmx, "MKS", "captureScreenshot", image], check=True, timeout=15)
+    subprocess.run([vmcli, vmx, "MKS", "captureScreenshot", image], check=True, timeout=timeout)
     with image.open("rb") as frame:
         png = frame.read(24)
     if png[:16] != b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR":
@@ -18,7 +18,7 @@ def read_frame(vmcli, vmx, recognizer, image, user):
     size = struct.unpack(">II", png[16:])
     if min(size) <= 2:
         raise ValueError("the guest display is still starting")
-    output = subprocess.check_output([recognizer, image, user], text=True, timeout=15, stderr=subprocess.DEVNULL)
+    output = subprocess.check_output([recognizer, image, user], text=True, timeout=timeout, stderr=subprocess.DEVNULL)
     lines = [line.split("\t", 2) for line in output.splitlines()]
     return size, [(float(x), float(y), name.strip()) for x, y, name in lines if name.strip()]
 
@@ -93,6 +93,16 @@ def click(connection, size, point, count):
         time.sleep(0.06)
         connection.sendall(struct.pack(">BBHH", 5, 0, x, y))
         time.sleep(0.08)
+
+
+def scroll_down(connection, size, point):
+    x, y = (int(length * coordinate) for length, coordinate in zip(size, point))
+    if not (0 <= x < size[0] and 0 <= y < size[1]):
+        raise ValueError("scroll target is outside the guest screen")
+    # RFB encodes a downward wheel tick as a press and release of button 5.
+    for _ in range(3):
+        connection.sendall(struct.pack(">BBHH", 5, 16, x, y))
+        connection.sendall(struct.pack(">BBHH", 5, 0, x, y))
 
 
 def key_event(connection, keysym, down):

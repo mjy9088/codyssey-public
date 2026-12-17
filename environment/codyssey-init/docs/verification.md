@@ -4,6 +4,8 @@ From the repository root, run `sh environment/codyssey-init/scripts/check.sh` wi
 
 On a machine that can fetch the pinned setup-c source, `sh init.sh --list` checks real SDK composition without applying tasks. `sh scripts/check-init.sh` separately tests the root transport offline.
 
+When a selected setup task fails, the installer prints a local diagnostic summary path under `~/Library/Logs/codyssey-init/`. The summary lists built-in task IDs and outcomes; it omits personal task IDs, command output, environment values, and credentials. In an interactive terminal, setup offers to send the summary to the displayed destination. Declining or running unattended leaves it local.
+
 ## Two-node Tailnet SSH check
 
 Use disposable Tailnet nodes with the [host SSH prerequisites](../README.md#opt-in-to-host-ssh-from-the-tailnet). Before enabling, confirm there is no other SSH service on the destination's Tailscale IP and that the tailnet policy allows the test client to SSH only as the chosen non-root account. Preview with `sh init.sh --list --run tailnet-ssh`, then enable at the destination's local console with `sh init.sh --run tailnet-ssh`. Record `hostname` and `id -un` for the intended destination account.
