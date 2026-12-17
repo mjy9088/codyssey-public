@@ -53,13 +53,12 @@ Both flows publish the plan to the coordinator-owned
 concurrent remote update blocks replacement. Reserve this branch for the coordinator's plan
 and keep participant work on separate branches. Keep the command running while people join.
 Restarting with the saved state reuses the plan and progress without publishing again.
-The command prints a private invite URL for each participant. Send each participant their own
-URL through a private channel. If the coordinator has several network addresses, choose one the
-participant can reach. Keep the state file at `artifacts/b2-2/state.json` out of Git and run one
-server per state file. The server binds to all IPv4 interfaces on `0.0.0.0`.
-Use a trusted network for direct HTTP connections. With an SSH tunnel
-(`ssh -N -L 8212:127.0.0.1:8212 coordinator-host`), replace the host in the invite URL with
-`127.0.0.1` and keep the full fragment after `#`.
+Share the same plain coordinator URL with the team. If several addresses are printed, choose
+one the team can reach. Keep the state file at `artifacts/b2-2/state.json` out of Git and run
+one server per state file. The server binds to all IPv4 interfaces on `0.0.0.0`.
+Anyone who can reach the server can claim an available slot. Use a trusted network for direct
+HTTP connections. With an SSH tunnel (`ssh -N -L 8212:127.0.0.1:8212 coordinator-host`),
+use `http://127.0.0.1:8212`.
 
 | Team size | Participant 1 | Participant 2 | Participant 3 | Participant 4 | Participant 5 |
 | --- | --- | --- | --- | --- | --- |
@@ -70,12 +69,12 @@ Use a trusted network for direct HTTP connections. With an SSH tunnel
 ## 2. Prepare the contribution and open a PR
 
 Use a clean personal clone with your own Git committer identity, `upstream` pointing at the approved
-team repository and `origin` at your personal fork. Paste the full invite URL when `read` waits
-for input to keep it out of shell history. Reuse the same URL for the later `--server` commands.
+team repository and `origin` at your personal fork. Reuse the same coordinator URL for the
+later `--server` commands.
 
 ```sh
 git fetch upstream b2-2/submission-plan main:refs/remotes/upstream/main
-IFS= read -r server
+server=http://coordinator-host:8212
 just submit join "$server"
 ```
 
@@ -83,7 +82,9 @@ If the clone lacks the kit, run the Just commands from `coursework/B2-2` in the 
 Set `B2_2_WORKTREE` to the absolute path of your personal clone so the kit stays available as
 the clone switches branches. Run the `git fetch` and `git push` commands in the personal clone.
 
-`join` uses your invite to find your participant number. It creates a new branch and rebases
+`join` assigns slots in connection order starting at participant 2. The clone saves its
+registration in Git's metadata directory and reuses it on retries to the same URL.
+`join` creates a new branch and rebases
 your assigned commits in plan order onto the fetched `upstream/main`. It preserves original Git
 authors and records the new head. On conflict, resolve and run `git rebase --continue`, then
 inspect the result and run `just submit record --server "$server" --head HEAD` to sync.
@@ -108,6 +109,8 @@ If PR creation succeeded but sync failed, record the existing URL rather than op
 Each participant records their actual GitHub login, contribution head, team issue, PR, and
 substantive review and response links. `--review` is repeatable. `record` replaces your entry;
 include any links you want to keep. `status` shows synchronized progress, not proof of reviews or merges.
+Participant 1 uses the loopback URL and supplies `--state artifacts/b2-2/state.json` to
+`status` or `record` to act as coordinator.
 
 ```sh
 just submit record --server "$server" --head "$contribution_sha" \

@@ -31,6 +31,10 @@ export function checkoutPrefix() {
   return git('rev-parse', '--show-prefix').trim();
 }
 
+export function gitDirectory() {
+  return git('rev-parse', '--absolute-git-dir').trim();
+}
+
 export function publishPlan(repository, tip, cwd) {
   const remote = githubRemote(repository);
   const ref = 'refs/heads/b2-2/submission-plan';

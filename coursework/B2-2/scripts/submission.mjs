@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { parseArgs } from 'node:util';
-import { captureHistory, checkoutPrefix, planBase, planCommits, prepareBranch, publishCourseworkPlan, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
+import { captureHistory, checkoutPrefix, gitDirectory, planBase, planCommits, prepareBranch, publishCourseworkPlan, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
 import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
 import { createPullRequest, teamRepository } from '../src/submission-process.mjs';
 import { renderSubmission } from '../src/submission-report.mjs';
@@ -12,26 +12,26 @@ const defaultPort = 8212;
 
 const usage = `Usage: just submit <command> [options]
   start   <github-owner>/<github-repo> <number>  (3, 4, or 5)
-  join    INVITE_URL
+  join    URL
   init    --state FILE --repo OWNER/REPO --team-size 3|4|5 --base REF --plan REF
   serve   --state FILE [--port PORT]
-  status  --server URL
+  status  --server URL [--state FILE]
   prepare --server URL --participant NUMBER --onto REF
   pr      --server URL --title TITLE --body BODY
-  record  --server URL --head REF [--account LOGIN] [--issue URL] [--pr URL] [--review URL ...]
+  record  --server URL --head REF [--state FILE] [--account LOGIN] [--issue URL] [--pr URL] [--review URL ...]
   export  --state FILE --history REF [--conflict URL] [--troubleshooting URL]
 
-Client commands use the participant's invite URL. Serve binds to 0.0.0.0.
+Join assigns participant numbers in connection order. Serve binds to 0.0.0.0.
 Prepare rebases selected commits locally. After you push to your own fork, pr uses your gh account.
 Export writes the index to stdout. See SUBMISSION.md for the complete workflow.`;
 
 const commands = {
   init: ['state', 'repo', 'team-size', 'base', 'plan'],
   serve: ['state', 'port'],
-  status: ['server'],
+  status: ['server', 'state'],
   prepare: ['server', 'participant', 'onto'],
   pr: ['server', 'title', 'body'],
-  record: ['server', 'head', 'account', 'issue', 'pr', 'review'],
+  record: ['server', 'head', 'state', 'account', 'issue', 'pr', 'review'],
   export: ['state', 'history', 'conflict', 'troubleshooting'],
 };
 
@@ -53,16 +53,13 @@ function number(value, label) {
 }
 
 async function serve(path, port) {
-  const { server, tokens } = await listen(path, port);
+  const server = await listen(path, port);
   const boundPort = server.address().port;
   console.log(`http://127.0.0.1:${boundPort}`);
   const hosts = Object.values(networkInterfaces()).flat()
     .filter(({ family, internal }) => family === 'IPv4' && !internal).map(({ address }) => address);
-  console.log('Private invite URLs. Share each participant’s own URL with them.');
-  for (const [participant, token] of Object.entries(tokens)) {
-    for (const host of new Set(participant === '1' || !hosts.length ? ['127.0.0.1'] : hosts)) {
-      console.log(`Participant ${participant}: http://${host}:${boundPort}/#${token}`);
-    }
+  for (const host of new Set(hosts)) {
+    console.log(`Team URL: http://${host}:${boundPort}`);
   }
 }
 
@@ -128,15 +125,18 @@ async function main([command, ...args]) {
     return start(args[0], number(args[1], 'team-size'));
   }
   if (command === 'join') {
-    if (args.length !== 1) throw new Error('usage: just submit join INVITE_URL');
-    const client = coordinator(args[0]);
-    const status = await client.status();
-    if (status.participant === 1) throw new Error('join requires a team member invite URL (participants 2–5)');
+    if (args.length !== 1) throw new Error('usage: just submit join URL');
+    const client = coordinator(args[0], { gitDirectory: gitDirectory(), register: true });
+    const status = await client.join();
+    console.log(`Joined as participant ${status.participant}.`);
+    if (status.progress[status.participant]) return;
     return prepare(client, status, status.participant, 'refs/remotes/upstream/main');
   }
   const values = options(command, args);
   const get = (name) => required(values, name);
-  const connect = () => coordinator(get('server'));
+  const connect = () => coordinator(get('server'), values.state
+    ? { statePath: values.state }
+    : { gitDirectory: gitDirectory() });
 
   switch (command) {
     case 'init': {
