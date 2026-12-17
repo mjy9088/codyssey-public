@@ -28,7 +28,7 @@ export function resetProtectedMain(repository, pushMain) {
             type: 'pull_request',
             parameters: {
               required_approving_review_count: 1,
-              dismiss_stale_reviews_on_push: false,
+              dismiss_stale_reviews_on_push: true,
               require_code_owner_review: false,
               require_last_push_approval: false,
               required_review_thread_resolution: false,
@@ -56,14 +56,12 @@ export function closeOpenWork(repository) {
   }
 }
 
-export function openIssue(repository, participant, metadata) {
-  const values = { participant };
+export function openIssue(repository, values, metadata) {
   return gh('issue', 'create', '--repo', `github.com/${repository}`,
     '--title', render(metadata.issueTitle, values), '--body', render(metadata.issueBody, values));
 }
 
-export function openPull(repository, participant, branch, issue, metadata) {
-  const values = { participant };
+export function openPull(repository, values, branch, issue, metadata) {
   const body = `${render(metadata.pullBody, values)}\n\nCloses #${issue}`;
   return gh('pr', 'create', '--repo', `github.com/${repository}`, '--base', 'main', '--head', branch,
     '--title', render(metadata.pullTitle, values), '--body', body);
@@ -88,4 +86,18 @@ export function approvePeerPull(repository, number, pull, metadata) {
   return gh('api', '--hostname', 'github.com', `repos/${repository}/pulls/${number}/reviews`,
     '--method', 'POST', '-f', 'event=APPROVE', '-f', `commit_id=${pull.headRefOid}`,
     '-f', `body=${render(metadata.approvalBody, { title: pull.title })}`, '--jq', '.html_url');
+}
+
+export function mergePull(repository, number) {
+  const target = `github.com/${repository}`;
+  const view = () => JSON.parse(gh('pr', 'view', String(number), '--repo', target,
+    '--json', 'headRefOid,state,url,reviewDecision'));
+  const pull = view();
+  if (pull.state === 'MERGED') return pull.url;
+  if (pull.state !== 'OPEN' || pull.reviewDecision !== 'APPROVED') {
+    throw new Error(`PR #${number} is not open with an approval`);
+  }
+  gh('pr', 'merge', String(number), '--repo', target, '--merge', '--match-head-commit', pull.headRefOid);
+  if (view().state !== 'MERGED') throw new Error(`PR #${number} has not merged yet`);
+  return pull.url;
 }

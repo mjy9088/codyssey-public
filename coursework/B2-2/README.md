@@ -31,8 +31,9 @@ the target repository. Each other team member runs `just submit join URL`
 with their own GitHub account and write access to the target repository. Work
 begins when all participants have joined.
 
-Each participant publishes separate changelog, examples, and test branches.
-Each branch has a linked issue and PR, and the coordinator assigns each review
-to a peer. After the CLI reports completion, use the PRs to merge the work.
-Follow the submitted project's `docs/conflict-resolution.md` to reproduce and
-record the changelog and examples conflicts before merging the affected PRs.
+Each participant publishes three setup branches for a teammate and three
+conflicting branches of their own. Every branch has a linked issue and PR.
+The coordinator assigns peer reviews and merges the approved setup PRs so
+their linked issues close. Resolve the remaining PRs using the submitted
+project's `docs/conflict-resolution.md`. Its `docs/verification.md` includes
+commands to replay all conflicts and check the team's actual records.

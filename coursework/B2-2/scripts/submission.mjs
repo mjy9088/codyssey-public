@@ -1,5 +1,5 @@
 import { publishBranch, resetSubmission } from '../src/submission-git.mjs';
-import { approvePeerPull, closeOpenWork, inspectPeerPull, openIssue, openPull, resetProtectedMain } from '../src/submission-process.mjs';
+import { approvePeerPull, closeOpenWork, inspectPeerPull, mergePull, openIssue, openPull, resetProtectedMain } from '../src/submission-process.mjs';
 import { joinCoordinator, listen } from '../src/submission-sync.mjs';
 
 async function review(repository, number, metadata) {
@@ -13,14 +13,15 @@ async function review(repository, number, metadata) {
   return 'approved';
 }
 
-const stageNames = { issue: 'Issue', pull: 'PR', review: 'Review' };
+const stageNames = { issue: 'Issue', pull: 'PR', review: 'Review', merge: 'Merge' };
 
-function showProgress({ state, completed, total, approved, skipped, phase, participant, work, outcome }) {
+function showProgress({ state, completed, total, approved, skipped, phase, participant, work, outcome, reason }) {
   const count = `${completed}/${total}`;
   if (state === 'done') {
     console.log(`Submission workflow finished (${count}). Reviews approved: ${approved}; skipped: ${skipped}.`);
+    console.log('Approved setup PRs merged. Resolve the remaining PR conflicts using docs/conflict-resolution.md.');
   } else if (state === 'failed') {
-    console.log(`Submission workflow stopped (${count}).`);
+    console.error(`Submission workflow stopped (${count}). ${reason}`);
     process.exitCode = 1;
   } else {
     const actor = participant === 1 ? 'coordinator' : `participant ${participant}`;
@@ -28,13 +29,19 @@ function showProgress({ state, completed, total, approved, skipped, phase, parti
   }
 }
 
-function executeTask(task, { repository, participant, metadata }) {
+function executeTask(task, { repository, participant, teamSize, metadata }) {
   if (task.kind === 'review') return review(repository, task.number, metadata);
 
+  if (task.kind === 'merge') {
+    console.log(mergePull(repository, task.number));
+    return;
+  }
+
   const work = metadata.work.find(({ id }) => id === task.work);
+  const values = { participant, target: work.seed ? participant % teamSize + 1 : participant };
   const url = task.kind === 'issue'
-    ? openIssue(repository, participant, work)
-    : openPull(repository, participant, publishBranch(repository, participant, work.id), task.number, work);
+    ? openIssue(repository, values, work)
+    : openPull(repository, values, publishBranch(repository, participant, work.id), task.number, work);
   console.log(url);
   return Number(new URL(url).pathname.split('/').at(-1));
 }

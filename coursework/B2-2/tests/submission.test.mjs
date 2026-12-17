@@ -14,7 +14,7 @@ const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url))
 const gitAdapter = new URL('../src/submission-git.mjs', import.meta.url).href;
 const githubAdapter = new URL('../src/submission-process.mjs', import.meta.url).href;
 
-test('five participants publish, cross-review and create two conflicting PR pairs', { timeout: 60_000 }, async (t) => {
+test('five participants merge setup PRs and reproduce three conflicts each', { timeout: 120_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'b2-2-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, 'source');
@@ -66,7 +66,19 @@ const ref = args.find((arg) => arg.startsWith('repos/example/team/'));
 if (args.includes('user')) console.log(process.env.MOCK_GITHUB_LOGIN);
 else if (args[1] === 'view') {
   const pull = state.pulls.find(({ number }) => number === Number(args[2]));
-  console.log(JSON.stringify({ author: { login: pull.login }, headRefOid: pull.oid, state: 'OPEN', title: pull.title }));
+  console.log(JSON.stringify({
+    author: { login: pull.login }, headRefOid: pull.oid, state: pull.state.toUpperCase(),
+    title: pull.title, url: target + '/pull/' + pull.number,
+    reviewDecision: state.reviewEvents.some((event) => event.number === pull.number) ? 'APPROVED' : 'REVIEW_REQUIRED'
+  }));
+} else if (args[1] === 'merge') {
+  const pull = state.pulls.find(({ number }) => number === Number(args[2]));
+  const approved = state.reviewEvents.some((event) => event.number === pull.number);
+  if (!pull.head.endsWith('-seed') || !approved || !args.includes('--merge') ||
+      args[args.indexOf('--match-head-commit') + 1] !== pull.oid || args.includes('--admin')) process.exit(2);
+  pull.state = 'merged';
+  const issue = Number(pull.body.match(/Closes #(\d+)$/)[1]);
+  state.issues.find(({ number }) => number === issue).state = 'closed';
 } else if (args[1] === 'diff') {
   console.log('diff for reviewed case');
 } else if (args[0] === 'api' && ref) {
@@ -156,14 +168,14 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   });
   const url = await Promise.race([ready, coordinator]);
   assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'main'),
-    'README.md\ncases\nchangelog.md\ndocs\ntext.mjs\ntext.test.mjs');
+    'README.md\ncases\nchangelog.md\ndocs\nscripts\ntext.mjs\ntext.test.mjs');
   git('fetch', '-q', remote, 'main', 'submission-plan');
   const base = git('--git-dir', remote, 'rev-parse', 'main');
   const parents = git('--git-dir', remote, 'show', '-s', '--format=%P', 'submission-plan').split(' ');
-  assert.equal(parents.length, 15);
+  assert.equal(parents.length, 30);
   const original = parents[0];
   parents[0] = git('commit-tree', `${original}^{tree}`, '-p', base, '-m', 'Rewrite subject',
-    '-m', 'Role: participant-1\nWork: changelog');
+    '-m', 'Role: participant-1\nWork: changelog-seed');
   const tip = git('commit-tree', `${base}^{tree}`, ...parents.flatMap((oid) => ['-p', oid]), '-m', 'Rewrite plan');
   git('push', '-q', remote, `+${tip}:submission-plan`);
 
@@ -179,34 +191,52 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   }
   const results = await Promise.all([coordinator, ...joins]);
   for (const { stdout } of results) {
-    assert.match(stdout, /Submission workflow finished \(45\/45\)\. Reviews approved: 15; skipped: 0\./);
+    assert.match(stdout, /Submission workflow finished \(105\/105\)\. Reviews approved: 30; skipped: 0\./);
     assert.doesNotMatch(stdout, /Approve PR/);
   }
   await assert.rejects(run('late'), /ECONNREFUSED/);
 
-  git('fetch', '-q', remote, '+refs/heads/feature/*:refs/remotes/fixture/feature/*');
-  assert.equal(git('rev-parse', 'refs/remotes/fixture/feature/participant-1/changelog'), parents[0]);
-  for (const [work, first, second, path] of [
-    ['changelog', 1, 2, 'changelog.md'],
-    ['examples', 3, 4, 'docs/examples.md'],
-  ]) {
-    git('switch', '--detach', `refs/remotes/fixture/feature/participant-${second}/${work}`);
-    assert.throws(() => git('merge', '--no-edit', `refs/remotes/fixture/feature/participant-${first}/${work}`));
-    assert.equal(git('diff', '--name-only', '--diff-filter=U'), path);
-    git('merge', '--abort');
+  git('fetch', '-q', remote, 'refs/heads/submission-plan:refs/remotes/origin/submission-plan',
+    '+refs/heads/feature/*:refs/remotes/fixture/feature/*');
+  const feature = (participant, work) => `refs/remotes/fixture/feature/participant-${participant}/${work}`;
+  assert.equal(git('rev-parse', feature(1, 'changelog-seed')), parents[0]);
+  git('switch', '--detach', base);
+  for (const work of ['changelog', 'examples', 'tests']) {
+    for (let participant = 1; participant <= 5; participant++) {
+      git('merge', '--no-ff', '--no-edit', feature(participant, `${work}-seed`));
+    }
+  }
+  const seeded = git('rev-parse', 'HEAD');
+  const verify = fileURLToPath(new URL('../submission/project/scripts/verify-conflict.sh', import.meta.url));
+  for (let participant = 1; participant <= 5; participant++) {
+    for (const [work, status, path] of [
+      ['changelog', 'UU', participant === 1 ? 'changelog.md' : `docs/changelog/participant-${participant}.md`],
+      ['examples', 'UD', `docs/examples/participant-${participant}.md`],
+      ['tests', 'UU', `cases/participant-${participant}.json`],
+    ]) {
+      git('switch', '--detach', feature(participant, work));
+      assert.throws(() => git('merge', '--no-edit', seeded));
+      assert.equal(git('status', '--porcelain=v1', '--', path), `${status} ${path}`);
+      assert.equal(git('diff', '--name-only', '--diff-filter=U'), path);
+      const stages = git('ls-files', '-u', '--', path).split('\n').map((line) => line.split(/\s+/)[2]);
+      assert.deepEqual(stages, status === 'UD' ? ['1', '2'] : ['1', '2', '3']);
+      git('merge', '--abort');
+      const proof = execFileSync('sh', [verify, String(participant), work], { cwd: source, env, encoding: 'utf8' });
+      assert.ok(proof.includes(`\n${status} ${path}\n`));
+    }
   }
 
   const github = JSON.parse(readFileSync(state, 'utf8'));
-  assert.equal(github.issues.length, 16);
-  assert.equal(github.pulls.length, 16);
-  assert.equal(github.reviewEvents.length, 15);
+  assert.equal(github.issues.length, 31);
+  assert.equal(github.pulls.length, 31);
+  assert.equal(github.reviewEvents.length, 30);
   for (let participant = 1; participant <= 5; participant++) {
     const login = `author-${participant}`;
     const pulls = github.pulls.filter((pull) => pull.login === login);
-    assert.deepEqual(pulls.map(({ head }) => head), ['changelog', 'examples', 'tests']
+    assert.deepEqual(pulls.map(({ head }) => head), ['changelog-seed', 'examples-seed', 'tests-seed', 'changelog', 'examples', 'tests']
       .map((work) => `feature/participant-${participant}/${work}`));
     const reviews = github.reviewEvents.filter((event) => event.login === login);
-    assert.equal(reviews.length, 3);
+    assert.equal(reviews.length, 6);
     for (const event of reviews) {
       const pull = github.pulls.find(({ number }) => number === event.number);
       assert.notEqual(pull.login, login);
@@ -221,12 +251,17 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   assert.deepEqual(mainRule.bypass_actors, []);
   assert.deepEqual(mainRule.conditions.ref_name, { include: ['refs/heads/main'], exclude: [] });
   assert.equal(mainRule.rules[0].parameters.required_approving_review_count, 1);
+  assert.equal(mainRule.rules[0].parameters.dismiss_stale_reviews_on_push, true);
   assert.equal(github.issues[0].state, 'closed');
   assert.equal(github.pulls[0].state, 'closed');
-  assert.equal(new Set(github.pulls.slice(1).map(({ body }) => body.match(/Closes #(\d+)$/)?.[1])).size, 15);
+  assert.equal(new Set(github.pulls.slice(1).map(({ body }) => body.match(/Closes #(\d+)$/)?.[1])).size, 30);
   for (const pull of github.pulls.slice(1)) {
     const issueNumber = Number(pull.body.match(/Closes #(\d+)$/)?.[1]);
-    assert.equal(github.issues.find(({ number }) => number === issueNumber)?.login, pull.login);
+    const issue = github.issues.find(({ number }) => number === issueNumber);
+    assert.equal(issue?.login, pull.login);
+    const seed = pull.head.endsWith('-seed');
+    assert.equal(pull.state, seed ? 'merged' : 'open');
+    assert.equal(issue.state, seed ? 'closed' : 'open');
   }
 });
 

@@ -21,6 +21,39 @@ function withCheckout(operation) {
   }
 }
 
+function exerciseFiles(participant) {
+  const fixture = (input, expected) => JSON.stringify({ input, expected }, null, 2) + '\n';
+  return {
+    changelog: {
+      path: participant === 1 ? 'changelog.md' : `docs/changelog/participant-${participant}.md`,
+      base: '# Changelog\n\n## Unreleased\n\n- Describe the normalization behavior here.\n',
+      seed: '# Changelog\n\n## Unreleased\n\n- Trim leading and trailing whitespace.\n',
+      resolve: '# Changelog\n\n## Unreleased\n\n- Convert text to lowercase.\n',
+    },
+    examples: {
+      path: `docs/examples/participant-${participant}.md`,
+      base: '# Normalization example\n\n`"  HELLO   WORLD  "` becomes `"hello world"`.\n',
+      seed: null,
+      resolve: '# Normalization examples\n\n`"  HELLO   WORLD  "` becomes `"hello world"`.\n\n`"Mixed CASE"` becomes `"mixed case"`.\n',
+    },
+    tests: {
+      path: `cases/participant-${participant}.json`,
+      base: fixture(`  Sample ${participant}  `, `sample ${participant}`),
+      seed: fixture(`  Sample\tTEXT ${participant}  `, `sample text ${participant}`),
+      resolve: fixture(`  Mixed   CASE ${participant}  `, `mixed case ${participant}`),
+    },
+  };
+}
+
+function writeIndexFile(cwd, path, content) {
+  if (content === null) {
+    git(cwd, 'update-index', '--force-remove', '--', path);
+    return;
+  }
+  const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, encoding: 'utf8', input: content }).trim();
+  git(cwd, 'update-index', '--add', '--cacheinfo', `100644,${oid},${path}`);
+}
+
 export function resetSubmission(repository, teamSize, resetMain) {
   const root = git(undefined, 'rev-parse', '--show-toplevel');
   const source = git(root, 'rev-parse', 'HEAD');
@@ -30,46 +63,18 @@ export function resetSubmission(repository, teamSize, resetMain) {
   return withCheckout((cwd) => {
     git(cwd, 'fetch', '--no-tags', root, source);
     git(cwd, 'read-tree', `${source}:${templateRoot}/project`);
+    for (let participant = 1; participant <= teamSize; participant++) {
+      for (const { path, base } of Object.values(exerciseFiles(participant))) writeIndexFile(cwd, path, base);
+    }
     const base = git(cwd, 'commit-tree', git(cwd, 'write-tree'), '-m', metadata.baselineCommit);
     const parents = [];
-    const examplesOwner = teamSize >= 4 ? 3 : 1;
     for (const work of metadata.work) {
       for (let participant = 1; participant <= teamSize; participant++) {
         git(cwd, 'read-tree', base);
-        const values = { participant };
-        let path;
-        let content;
-        if (work.id === 'changelog') {
-          path = 'changelog.md';
-          const changelog = git(cwd, 'show', `${base}:${path}`);
-          if (participant <= 2) {
-            const note = participant === 1 ? 'Trim leading and trailing whitespace.' : 'Convert text to lowercase.';
-            content = changelog.replace('Describe the normalization behavior here.', note) + '\n';
-          } else {
-            path = `docs/changelog-notes/participant-${participant}.md`;
-            content = `# Unreleased note ${participant}\n\nCollapse runs of internal whitespace.\n`;
-          }
-        } else if (work.id === 'examples') {
-          path = 'docs/examples.md';
-          if (participant === examplesOwner) {
-            git(cwd, 'update-index', '--force-remove', '--', path);
-          } else if (participant === examplesOwner + 1) {
-            content = git(cwd, 'show', `${base}:${path}`) + '\n\n`"Mixed CASE"` becomes `"mixed case"`.\n';
-          } else {
-            path = `docs/examples/participant-${participant}.md`;
-            content = `# Example ${participant}\n\n\`" Note ${participant} "\` becomes \`"note ${participant}"\`.\n`;
-          }
-        } else {
-          path = `cases/participant-${participant}.json`;
-          content = JSON.stringify({
-            input: render(metadata.caseInput, values),
-            expected: render(metadata.caseExpected, values),
-          }, null, 2) + '\n';
-        }
-        if (content !== undefined) {
-          const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, encoding: 'utf8', input: content }).trim();
-          git(cwd, 'update-index', '--add', '--cacheinfo', `100644,${oid},${path}`);
-        }
+        const target = work.seed ? participant % teamSize + 1 : participant;
+        const values = { participant, target };
+        const file = exerciseFiles(target)[work.exercise];
+        writeIndexFile(cwd, file.path, work.seed ? file.seed : file.resolve);
         parents.push('-p', git(cwd, 'commit-tree', git(cwd, 'write-tree'), '-p', base,
           '-m', render(work.roleCommit, values), '-m', `Role: participant-${participant}\nWork: ${work.id}`));
       }

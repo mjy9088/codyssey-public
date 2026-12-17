@@ -14,11 +14,12 @@ export function listen(initialize, port, executeCoordinator, report = () => {}) 
   let skipped = 0;
   const clients = [{ work: new Map() }];
 
-  function progress(state, task, outcome) {
+  function progress(state, task, outcome, reason) {
     latest = {
       kind: 'progress', state, completed: cursor, total: tasks.length, approved, skipped,
       ...(task && { phase: task.kind, participant: task.index + 1, work: task.work }),
       ...(outcome && { outcome }),
+      ...(reason && { reason }),
     };
     report(latest);
     for (const { response } of clients) {
@@ -29,7 +30,7 @@ export function listen(initialize, port, executeCoordinator, report = () => {}) 
   function finish(error) {
     if (finished) return;
     finished = true;
-    progress(error ? 'failed' : 'done', tasks[cursor]);
+    progress(error ? 'failed' : 'done', tasks[cursor], undefined, error);
     for (const { response } of clients) {
       if (response && !response.destroyed) response.end(frame(error ? { error } : { kind: 'done' }));
     }
@@ -50,7 +51,7 @@ export function listen(initialize, port, executeCoordinator, report = () => {}) 
   }
 
   function complete(task, result) {
-    if (task.kind !== 'review') {
+    if (task.kind === 'issue' || task.kind === 'pull') {
       if (!Number.isSafeInteger(result) || result < 1) {
         return finish(`invalid ${task.kind} number from participant ${task.index + 1}`);
       }
@@ -74,12 +75,12 @@ export function listen(initialize, port, executeCoordinator, report = () => {}) 
     const message = {
       kind: task.kind,
       work: task.work,
-      number: task.kind === 'review'
+      number: task.kind === 'review' || task.kind === 'merge'
         ? clients[task.peer].work.get(task.work).pull
         : client.work.get(task.work)?.issue,
     };
     if (task.index === 0) {
-      Promise.resolve().then(() => executeCoordinator(message, { ...plan, participant: 1 }))
+      Promise.resolve().then(() => executeCoordinator(message, { ...plan, participant: 1, teamSize: plan.members + 1 }))
         .then((result) => { if (!finished) complete(task, result); },
           (error) => finish(`coordinator ${task.kind}: ${error.message}`));
       return;
@@ -105,7 +106,7 @@ export function listen(initialize, port, executeCoordinator, report = () => {}) 
     const client = { response, work: new Map() };
     response.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
     response.write(frame({
-      kind: 'assigned', repository: plan.repository, participant: index + 1, metadata: plan.metadata,
+      kind: 'assigned', repository: plan.repository, participant: index + 1, teamSize: plan.members + 1, metadata: plan.metadata,
     }));
     if (latest) response.write(frame(latest));
     clients.push(client);
@@ -136,12 +137,12 @@ export function listen(initialize, port, executeCoordinator, report = () => {}) 
       try {
         plan = initialize();
         const participants = Array.from({ length: plan.members + 1 }, (_, index) => index);
-        tasks = plan.metadata.work.flatMap(({ id }, round) => participants.flatMap((index) => [
+        tasks = plan.metadata.work.flatMap(({ id, seed }, round) => participants.flatMap((index) => [
           { kind: 'issue', index, work: id }, { kind: 'pull', index, work: id },
         ]).concat(participants.map((index) => ({
           kind: 'review', index, work: id,
           peer: (index + 1 + round % plan.members) % participants.length,
-        }))));
+        })), seed ? participants.map((peer) => ({ kind: 'merge', index: 0, work: id, peer })) : []));
         dispatch();
         resolve(server);
       } catch (error) {
