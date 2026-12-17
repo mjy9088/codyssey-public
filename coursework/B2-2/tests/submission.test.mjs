@@ -170,6 +170,10 @@ test('selective rebase, authenticated progress, and deterministic submission', {
   assert.equal(git('branch', '--list', 'feature/b2-2/participant-2'), '');
   await assert.rejects(run('pr', ...client, '--title', 'Test preflight', '--body', 'No branch'), /prepare and record/);
   rmSync(join(dir, 'dirty.txt'));
+  git('branch', 'feature/b2-2/participant-2', updated);
+  await assert.rejects(run('join', url), /already contains work/);
+  assert.equal(git('rev-parse', 'feature/b2-2/participant-2'), updated);
+  git('update-ref', 'refs/heads/feature/b2-2/participant-2', role4, updated);
   const { stdout } = await run('join', url);
   assert.match(stdout, /feature\/b2-2\/participant-2/);
   assert.match((await run('join', url)).stdout, /Joined as participant 2/);
@@ -234,7 +238,7 @@ test('invalid trailers fail before state creation; conflicts never record succes
   commit('shared.txt', 'empty', 'Empty trailer', 'B2-2-Role:');
   await assert.rejects(run('init', ...settings, '--base', 'bad^', '--plan', 'bad'), /one B2-2-Role trailer/);
   git('switch', '-c', 'plan', base);
-  commit('shared.txt', 'role two', 'Change shared file', 'B2-2-Role: 2');
+  const planTip = commit('shared.txt', 'role two', 'Change shared file', 'B2-2-Role: 2');
   git('switch', 'main');
   commit('shared.txt', 'target', 'Conflicting upstream change');
   await run('init', ...settings, '--base', base, '--plan', 'plan');
@@ -246,4 +250,11 @@ test('invalid trailers fail before state creation; conflicts never record succes
   assert.deepEqual(snapshot.progress, {});
   git('rebase', '--abort');
   assert.equal(git('ls-files', '-u'), '');
+  git('switch', '-c', 'already-applied', base);
+  const applied = commit('shared.txt', 'role two', 'Apply the change upstream');
+  git('update-ref', 'refs/remotes/upstream/main', applied);
+  await assert.rejects(run('join', url), /git rebase --continue/);
+  assert.equal(git('rev-parse', 'REBASE_HEAD'), planTip);
+  assert.deepEqual(JSON.parse((await run('status', '--server', url)).stdout).progress, {});
+  git('rebase', '--abort');
 });

@@ -76,6 +76,15 @@ server=http://coordinator-host:8212
 just submit join "$server"
 ```
 
+In Windows PowerShell, select the B2-2 Justfile explicitly from `coursework/B2-2`:
+
+```powershell
+mise exec -- just --justfile workflow.just submit join 'http://coordinator-host:8212'
+```
+
+The recipe uses the POSIX shell from Git for Windows. If `sh` is outside your PowerShell
+`PATH`, add the Git installation's `bin` directory or run the command from Git Bash.
+
 When the local plan or base ref is missing, `join` fetches it from the GitHub repository selected
 by the coordinator. From the monorepo the command prints a separate checkout path under
 `artifacts/b2-2/checkouts/`. Continue running Just from `coursework/B2-2`, and run Git editing
@@ -87,8 +96,9 @@ registration in Git's metadata directory and reuses it on retries to the same UR
 your assigned commits in plan order onto the fetched `upstream/main`. It preserves original Git
 authors and records the new head. On conflict, resolve and run `git rebase --continue`, then
 inspect the result and run `just submit record --server "$server" --head HEAD` to sync.
-If you abort, switch away and remove or rename the local branch before retrying. The aborted
-branch still points at the unfiltered plan.
+After a failed or aborted rebase, `join` can retry an existing participant branch that still points
+at the original plan. If the branch has other commits, inspect it before retrying or record its
+completed head manually.
 
 Inspect the commits and run the team's checks before explicitly publishing to your fork. Substitute
 your own branch number; the fork must have the same repository name as the team repository.

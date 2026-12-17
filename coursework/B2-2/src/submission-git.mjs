@@ -172,12 +172,19 @@ export function prepareBranch(plan, participant, ontoRef) {
   requireNoGitOperation();
   if (git('status', '--porcelain', '--untracked-files=all')) throw new Error('prepare requires a clean working tree');
   const branch = participantBranch(participant);
-  runGit(['switch', '--no-overwrite-ignore', '-c', branch, tip]);
+  if (git('branch', '--list', branch).trim()) {
+    if (resolveCommit(`refs/heads/${branch}`) !== tip) {
+      throw new Error(`branch ${branch} already contains work; inspect it before retrying or use record to sync its head`);
+    }
+    runGit(['switch', '--no-overwrite-ignore', branch]);
+  } else {
+    runGit(['switch', '--no-overwrite-ignore', '-c', branch, tip]);
+  }
   try {
     runGit(['-c', `core.abbrev=${tip.length}`, '-c', 'rebase.instructionFormat=%s',
       '-c', 'rebase.missingCommitsCheck=ignore', 'rebase', '--interactive',
       '--no-autostash', '--no-autosquash', '--no-rebase-merges', '--no-update-refs', '--no-fork-point',
-      '--reapply-cherry-picks', '--empty=stop', '--onto', onto, base], {
+      '--reapply-cherry-picks', '--onto', onto, base], {
       stdio: ['inherit', 'inherit', 'inherit'],
       env: {
         ...process.env,
