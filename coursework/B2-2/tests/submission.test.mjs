@@ -53,16 +53,31 @@ const args = process.argv.slice(2);
 const path = process.env.MOCK_GITHUB_STATE;
 const state = fs.existsSync(path) ? JSON.parse(fs.readFileSync(path)) : {
   issues: [{ number: 1, state: 'open' }],
-  pulls: [{ number: 1, state: 'open', pull_request: {} }]
+  pulls: [{ number: 1, state: 'open', pull_request: {} }],
+  rulesets: [
+    { id: 10, name: 'B2-2 PR-only main', source: 'example/team', enforcement: 'disabled' },
+    { id: 11, name: 'Unrelated rule', source: 'example/team', enforcement: 'active' }
+  ],
+  ruleChanges: []
 };
 const target = 'https://github.com/example/team';
 const ref = args.find((arg) => arg.startsWith('repos/example/team/'));
 if (args[0] === 'api' && ref) {
   const [, , , kind, number] = ref.split('/');
-  if (args.includes('GET')) {
-    const open = (kind === 'issues' ? [...state.issues, ...state.pulls] : state.pulls)
-      .filter((item) => item.state === 'open');
-    console.log(JSON.stringify([open]));
+  if (kind === 'rulesets') {
+    if (args.includes('GET')) {
+      console.log(JSON.stringify([state.rulesets]));
+    } else if (args.includes('DELETE')) {
+      state.rulesets = state.rulesets.filter((rule) => rule.id !== Number(number));
+      state.ruleChanges.push('delete ' + number);
+    } else if (args.includes('POST')) {
+      const rule = JSON.parse(fs.readFileSync(0, 'utf8'));
+      state.rulesets.push({ ...rule, source: 'example/team', id: 12 + state.ruleChanges.length });
+      state.ruleChanges.push('create');
+    } else process.exit(2);
+  } else if (args.includes('GET')) {
+    console.log(JSON.stringify([(kind === 'issues' ? [...state.issues, ...state.pulls] : state.pulls)
+      .filter((item) => item.state === 'open')]));
   } else if (args.includes('PATCH')) {
     state[kind].find((item) => item.number === Number(number)).state = 'closed';
   } else process.exit(2);
@@ -82,10 +97,22 @@ if (args[0] === 'api' && ref) {
 fs.writeFileSync(path, JSON.stringify(state));
 `, { mode: 0o700 });
 
+  writeFileSync(join(remote, 'hooks', 'pre-receive'), String.raw`#!/usr/bin/env node
+const fs = require('node:fs');
+const state = JSON.parse(fs.readFileSync(process.env.MOCK_GITHUB_STATE, 'utf8'));
+const active = state.rulesets.some((rule) => rule.name === 'B2-2 PR-only main' && rule.enforcement === 'active');
+for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
+  const ref = line.split(' ')[2];
+  if ((ref === 'refs/heads/main' && active) || (ref === 'refs/heads/b2-2/submission-plan' && !active)) {
+    process.exit(1);
+  }
+}
+`, { mode: 0o700 });
+
   const reset = () => execFile(process.execPath, ['--input-type=module', '-e', `
     const { resetSubmission } = await import(process.argv[1]);
-    const { closeOpenWork } = await import(process.argv[2]);
-    const plan = resetSubmission('example/team', 3);
+    const { closeOpenWork, resetProtectedMain } = await import(process.argv[2]);
+    const plan = resetSubmission('example/team', 3, (pushMain) => resetProtectedMain('example/team', pushMain));
     closeOpenWork(plan.repository);
     console.log(JSON.stringify(plan));
   `, gitAdapter, githubAdapter], { cwd: project, env });
@@ -93,6 +120,9 @@ fs.writeFileSync(path, JSON.stringify(state));
   await assert.rejects(reset(), /non-fast-forward/);
   assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)', 'refs/heads'),
     'refs/heads/feature/obsolete\nrefs/heads/main');
+  const rejected = JSON.parse(readFileSync(state, 'utf8'));
+  assert.deepEqual(rejected.ruleChanges, ['delete 10', 'create']);
+  assert.equal(rejected.rulesets.find((rule) => rule.name === 'B2-2 PR-only main').enforcement, 'active');
   git('--git-dir', remote, 'config', '--unset', 'receive.denyNonFastForwards');
 
   const { stdout } = await reset();
@@ -113,6 +143,14 @@ fs.writeFileSync(path, JSON.stringify(state));
   assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'feature/b2-2/participant-2'), 'alpha.txt\ngamma.txt');
   assert.equal(git('--git-dir', remote, 'ls-tree', '--name-only', 'feature/b2-2/participant-3'), 'beta.txt');
   const github = JSON.parse(readFileSync(state, 'utf8'));
+  assert.deepEqual(github.ruleChanges, ['delete 10', 'create', 'delete 13', 'create']);
+  assert.deepEqual(github.rulesets.find((rule) => rule.id === 11),
+    { id: 11, name: 'Unrelated rule', source: 'example/team', enforcement: 'active' });
+  const mainRule = github.rulesets.find((rule) => rule.name === 'B2-2 PR-only main');
+  assert.equal(mainRule.enforcement, 'active');
+  assert.deepEqual(mainRule.bypass_actors, []);
+  assert.deepEqual(mainRule.conditions.ref_name, { include: ['refs/heads/main'], exclude: [] });
+  assert.equal(mainRule.rules[0].parameters.required_approving_review_count, 1);
   assert.equal(github.issues[0].state, 'closed');
   assert.equal(github.pulls[0].state, 'closed');
   assert.deepEqual(github.pulls.slice(1).map(({ head, body }) => [head, body]), [

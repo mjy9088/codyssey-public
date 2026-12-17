@@ -18,7 +18,7 @@ function withCheckout(operation) {
   }
 }
 
-export function resetSubmission(repository, teamSize) {
+export function resetSubmission(repository, teamSize, resetMain) {
   const root = git(undefined, 'rev-parse', '--show-toplevel');
   const source = git(root, 'rev-parse', 'HEAD');
   const tree = `${source}:coursework/B2-2`;
@@ -42,7 +42,7 @@ export function resetSubmission(repository, teamSize) {
     const heads = git(cwd, 'ls-remote', '--heads', remote);
     const deletions = heads ? heads.split('\n').map((line) => line.split('\t')[1])
       .filter((ref) => ref !== mainRef && ref !== planRef).map((ref) => `:${ref}`) : [];
-    git(cwd, 'push', remote, `+${base}:${mainRef}`);
+    resetMain(() => git(cwd, 'push', remote, `+${base}:${mainRef}`));
     git(cwd, 'push', remote, `+${tip}:${planRef}`, ...deletions);
     return { repository, commits };
   });

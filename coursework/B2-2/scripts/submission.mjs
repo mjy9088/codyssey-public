@@ -1,5 +1,5 @@
 import { publishBranch, resetSubmission } from '../src/submission-git.mjs';
-import { closeOpenWork, openSubmission } from '../src/submission-process.mjs';
+import { closeOpenWork, openSubmission, resetProtectedMain } from '../src/submission-process.mjs';
 import { joinCoordinator, listen } from '../src/submission-sync.mjs';
 
 const [command, target, count, ...extra] = process.argv.slice(2);
@@ -7,7 +7,7 @@ try {
   if (command === 'start' && /^[\w-]+\/[\w.-]+$/.test(target ?? '') && !target.endsWith('/.') &&
       !target.endsWith('/..') && /^[1-9]\d*$/.test(count ?? '') && Number(count) >= 2 && !extra.length) {
     const server = await listen(() => {
-      const plan = resetSubmission(target, Number(count));
+      const plan = resetSubmission(target, Number(count), (pushMain) => resetProtectedMain(target, pushMain));
       closeOpenWork(target);
       return plan;
     }, 8212);
