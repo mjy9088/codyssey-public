@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { captureHistory, planBase, planCommits, prepareBranch, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
+import { captureHistory, checkoutPrefix, planBase, planCommits, prepareBranch, publishCourseworkPlan, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
 import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
 import { createPullRequest, teamRepository } from '../src/submission-process.mjs';
 import { renderSubmission } from '../src/submission-report.mjs';
@@ -77,10 +77,20 @@ function initializeSession(repository, teamSize) {
     }
   } else {
     requireNoGitOperation();
+    const prefix = checkoutPrefix();
+    if (prefix === 'coursework/B2-2/') {
+      const target = teamRepository(repository);
+      const plan = publishCourseworkPlan(target);
+      initializeState(statePath, { repository: target, teamSize, ...plan });
+      return;
+    }
+    if (prefix) throw new Error('run from coursework/B2-2 or the root of a standalone B2-2 team clone');
     const tip = resolveCommit('HEAD');
     const base = planBase(resolveCommit('refs/remotes/origin/main'), tip);
     const commits = planCommits(base, tip);
-    if (!commits.length) throw new Error('the current plan has no B2-2-Role commits since its merge base with origin/main');
+    if (!commits.length) {
+      throw new Error('check out a plan branch with at least one contribution commit carrying a B2-2-Role trailer since its merge base with origin/main; see SUBMISSION.md');
+    }
     const target = teamRepository(repository);
     publishPlan(target, tip);
     initializeState(statePath, { repository: target, teamSize, base, tip, commits });
@@ -183,6 +193,7 @@ async function main([command, ...args]) {
 }
 
 try {
+  if (process.env.B2_2_WORKTREE) process.chdir(process.env.B2_2_WORKTREE);
   await main(process.argv.slice(2));
 } catch (error) {
   console.error(`submission: ${error.message}`);

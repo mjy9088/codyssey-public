@@ -1,11 +1,15 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { commitRole, isOid, participantBranch, rolesFor } from './submission-plan.mjs';
 import { participantEnvironment } from './submission-process.mjs';
 
 const entry = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
 const git = (...args) => runGit(args).stdout;
+const credential = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
+const githubRemote = (repository) => `https://github.com/${repository}.git`;
 
 function runGit(args, options = {}) {
   const result = spawnSync('git', args, { encoding: 'utf8', env: participantEnvironment(), ...options });
@@ -24,17 +28,74 @@ export function planBase(main, tip) {
   return bases;
 }
 
-export function publishPlan(repository, tip) {
-  if (git('rev-parse', '--show-prefix').trim()) {
-    throw new Error('publish the plan from the root of the standalone team clone');
-  }
-  const remote = `https://github.com/${repository}.git`;
+export function checkoutPrefix() {
+  return git('rev-parse', '--show-prefix').trim();
+}
+
+export function publishPlan(repository, tip, cwd) {
+  const remote = githubRemote(repository);
   const ref = 'refs/heads/b2-2/submission-plan';
-  const credential = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential'];
-  const current = git(...credential, 'ls-remote', '--refs', '--', remote, ref).trim();
+  const current = runGit([...credential, 'ls-remote', '--refs', '--', remote, ref], { cwd }).stdout.trim();
   const expected = current ? current.split('\t')[0] : '';
   if (current && !isOid(expected)) throw new Error('could not determine the current remote plan commit');
-  git(...credential, 'push', '--no-follow-tags', `--force-with-lease=${ref}:${expected}`, '--', remote, `${tip}:${ref}`);
+  runGit([...credential, 'push', '--no-follow-tags', `--force-with-lease=${ref}:${expected}`, '--', remote, `${tip}:${ref}`], { cwd });
+}
+
+export function publishCourseworkPlan(repository) {
+  const root = git('rev-parse', '--show-toplevel').trim();
+  const source = resolveCommit('HEAD');
+  const tree = `${source}:coursework/B2-2`;
+  const metadata = JSON.parse(git('show', `${tree}/submission-roles.json`));
+  const paths = git('ls-tree', '-rz', '--full-tree', '--name-only', tree).split('\0').filter(Boolean);
+  const assignments = new Map([2, 3, 4, 5].map((role) => [role, []]));
+  for (const path of paths) {
+    const matching = [...assignments.keys()].filter((role) => metadata[role].some((prefix) =>
+      path === prefix || path.startsWith(`${prefix}/`)));
+    if (matching.length !== 1) throw new Error(`assign exactly one submission role to ${path}`);
+    assignments.get(matching[0]).push(path);
+  }
+
+  const cwd = mkdtempSync(join(tmpdir(), 'b2-2-plan-'));
+  const isolated = (...args) => runGit(args, { cwd }).stdout.trim();
+  try {
+    isolated('init', '--quiet');
+    const remote = githubRemote(repository);
+    const heads = isolated(...credential, 'ls-remote', '--heads', '--', remote);
+    let base;
+    if (heads) {
+      if (!heads.split('\n').some((line) => line.endsWith('\trefs/heads/main'))) {
+        throw new Error('the submission repository has branches but no main branch');
+      }
+      isolated(...credential, 'fetch', '--no-tags', remote, 'refs/heads/main');
+      base = isolated('rev-parse', 'FETCH_HEAD');
+    } else {
+      base = isolated('commit-tree', isolated('write-tree'), '-m', 'Initialize B2-2 submission');
+    }
+    isolated('fetch', '--no-tags', '--', root, source);
+    isolated('read-tree', base);
+    let tip = base;
+    let previousTree = isolated('write-tree');
+    const commits = [];
+    for (const [role, files] of assignments) {
+      if (!files.length) continue;
+      isolated('--literal-pathspecs', 'restore', '--staged', `--source=${tree}`, '--', ...files);
+      const nextTree = isolated('write-tree');
+      if (nextTree === previousTree) continue;
+      tip = isolated('commit-tree', nextTree, '-p', tip,
+        '-m', `Prepare B2-2 submission role ${role}`, '-m', `B2-2-Role: ${role}`);
+      previousTree = nextTree;
+      commits.push({ oid: tip, role });
+    }
+    if (!commits.length) throw new Error('the submission repository main already contains the selected B2-2 files');
+    if (!heads) {
+      isolated(...credential, 'push', '--no-follow-tags', '--force-with-lease=refs/heads/main:',
+        '--', remote, `${base}:refs/heads/main`);
+    }
+    publishPlan(repository, tip, cwd);
+    return { base, tip, commits };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 function requireAncestor(base, tip) {

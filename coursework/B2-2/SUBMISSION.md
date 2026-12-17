@@ -2,13 +2,28 @@
 
 The disposable lab is not evidence of human collaboration. Use the CLI below only in a
 separately authorized GitHub team repository, with real participants and their own accounts.
-Use a standalone copy of this kit with its materialized Justfile in the team repository.
-Run the commands at the root of your team clone with Just, Node.js 22+, Git 2.45+, and the
-installed GitHub CLI (`gh`). Sign in with `gh auth login` on each machine using the
+Use Just, Node.js 22+, Git 2.45+, and the installed GitHub CLI (`gh`).
+Sign in with `gh auth login` on each machine using the
 participant's own account. The submission commands use the installed CLI and its saved
 login. No separate GitHub personal access token is required.
 
 ## 1. Pin the plan and start sync
+
+From the monorepo, run this directly in `coursework/B2-2`:
+
+```sh
+just submit start example/b2-2-team 3
+```
+
+First start reads the committed B2-2 files
+and assignments in [submission-roles.json](submission-roles.json) from local `HEAD`.
+It stages those files at the destination repository root in role order, using the destination
+`main` as the base. If the destination has no branches yet, the coordinator creates an empty
+`main` baseline before publishing the plan. Commit any B2-2 changes you want included before starting.
+Each generated commit is a work assignment, with the coordinator as its author.
+Record actual contribution and review evidence separately.
+
+### Starting from an existing standalone plan
 
 Participant 1 prepares a linear plan branch based on the team repository's `main`. Add one
 optional Git trailer to a planned commit's message, separated from the body by a blank line:
@@ -17,7 +32,8 @@ optional Git trailer to a planned commit's message, separated from the body by a
 B2-2-Role: 2
 ```
 
-Valid values are 2–5. Only tagged commits are replayed. Keep shared prerequisites in the base.
+Valid values are 2–5. The plan needs at least one tagged contribution commit after its merge
+base with `origin/main`. Only tagged commits are replayed. Keep shared prerequisites in the base.
 In the standalone coordinator clone, set `origin` to the authorized team repository, fetch
 `origin`, and check out the local plan branch. Before starting, review the commits for material
 you are authorized to share with that repository. Run
@@ -27,8 +43,12 @@ you are authorized to share with that repository. Run
 just submit start example/b2-2-team 3
 ```
 
-On first start, the command resolves the team repository through `gh` and pins the current
-commit and its merge base with `origin/main`. It publishes that commit to the coordinator-owned
+On first start in the standalone clone, the command resolves the team repository through `gh`
+and pins the current commit and its merge base with `origin/main`.
+
+### Published plan and session
+
+Both flows publish the plan to the coordinator-owned
 `b2-2/submission-plan` branch. If the branch already exists, the push uses an explicit lease so a
 concurrent remote update blocks replacement. Reserve this branch for the coordinator's plan
 and keep participant work on separate branches. Keep the command running while people join.
@@ -58,6 +78,10 @@ server=http://127.0.0.1:8212
 git fetch upstream b2-2/submission-plan main:refs/remotes/upstream/main
 just submit join "$server"
 ```
+
+If the clone lacks the kit, run the Just commands from `coursework/B2-2` in the monorepo.
+Set `B2_2_WORKTREE` to the absolute path of your personal clone so the kit stays available as
+the clone switches branches. Run the `git fetch` and `git push` commands in the personal clone.
 
 `join` uses your token to find your participant number. It creates a new branch and rebases
 your assigned commits in plan order onto the fetched `upstream/main`. It preserves original Git
@@ -99,6 +123,9 @@ just submit export --state artifacts/b2-2/state.json --history "$history_sha" \
   --conflict "$conflict_url" --troubleshooting "$troubleshooting_url" \
   > artifacts/b2-2/submission.md
 ```
+
+When using `B2_2_WORKTREE` to export from the submission clone, pass the absolute path to the
+coordinator state file created under the monorepo's `coursework/B2-2/artifacts/`.
 
 The same saved progress and history SHA produce the same Markdown index and Git graph. Missing
 records leave the index marked Draft. The CLI checks link shape, not their contents or merge

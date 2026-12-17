@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFile as execFileCallback, execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -76,6 +76,34 @@ test('plan publication replaces only the dedicated branch', async (t) => {
     gitAdapter, 'example/fixture', replacement], { cwd: dir, env });
   assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/b2-2/submission-plan'), replacement);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'refs/heads/main'), base);
+});
+
+test('monorepo projection publishes role commits rooted in submission main', async (t) => {
+  const { dir, env, git, commit } = fixture(t);
+  const remote = join(dir, 'remote.git');
+  git('init', '--bare', '-b', 'main', remote);
+  const base = commit('team.txt', 'existing', 'Submission baseline');
+  git('push', remote, 'HEAD:refs/heads/main');
+  mkdirSync(join(dir, 'coursework/B2-2/src'), { recursive: true });
+  commit('coursework/B2-2/src/example.mjs', 'export {};', 'Coursework source');
+  commit('coursework/B2-2/README.md', '# Fixture', 'Coursework docs');
+  commit('coursework/B2-2/submission-roles.json',
+    '{"2":["src"],"3":["README.md","submission-roles.json"],"4":[],"5":[]}', 'Role metadata');
+  commit('other-course.txt', 'out of scope', 'Unrelated source');
+  env.GIT_CONFIG_GLOBAL = join(dir, 'gitconfig');
+  git('config', '--global', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
+  const { stdout } = await execFile(process.execPath, ['--input-type=module', '-e',
+    'const { publishCourseworkPlan } = await import(process.argv[1]); console.log(JSON.stringify(publishCourseworkPlan("example/fixture")));',
+    gitAdapter], { cwd: join(dir, 'coursework/B2-2'), env });
+  const plan = JSON.parse(stdout);
+  const remoteGit = (...args) => git('--git-dir', remote, ...args);
+  assert.equal(plan.base, base);
+  assert.deepEqual(plan.commits.map(({ role }) => role), [2, 3]);
+  assert.equal(remoteGit('rev-parse', 'main'), base);
+  assert.equal(remoteGit('rev-parse', `${plan.tip}~2`), base);
+  assert.equal(remoteGit('ls-tree', '-r', '--name-only', plan.tip),
+    'README.md\nsrc/example.mjs\nsubmission-roles.json\nteam.txt');
+  assert.equal(remoteGit('log', '-1', '--format=%B', plan.tip).split('\n').at(-1), 'B2-2-Role: 3');
 });
 
 async function server(t, { dir, env }) {
