@@ -68,19 +68,18 @@ use `http://127.0.0.1:8212`.
 
 ## 2. Prepare the contribution and open a PR
 
-Use a clean personal clone with your own Git committer identity, `upstream` pointing at the approved
-team repository and `origin` at your personal fork. Reuse the same coordinator URL for the
-later `--server` commands.
+Run from `coursework/B2-2` or from a clean personal clone with your own Git committer identity.
+Reuse the same coordinator URL for the later `--server` commands.
 
 ```sh
-git fetch upstream b2-2/submission-plan main:refs/remotes/upstream/main
 server=http://coordinator-host:8212
 just submit join "$server"
 ```
 
-If the clone lacks the kit, run the Just commands from `coursework/B2-2` in the monorepo.
-Set `B2_2_WORKTREE` to the absolute path of your personal clone so the kit stays available as
-the clone switches branches. Run the `git fetch` and `git push` commands in the personal clone.
+When the local plan or base ref is missing, `join` fetches it from the GitHub repository selected
+by the coordinator. From the monorepo the command prints a separate checkout path under
+`artifacts/b2-2/checkouts/`. Continue running Just from `coursework/B2-2`, and run Git editing
+and push commands in the printed checkout. Add your personal fork as `origin` there before pushing.
 
 `join` assigns slots in connection order starting at participant 2. The clone saves its
 registration in Git's metadata directory and reuses it on retries to the same URL.

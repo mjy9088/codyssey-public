@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { commitRole, isOid, participantBranch, rolesFor } from './submission-plan.mjs';
+import { commitRole, isOid, isRepository, participantBranch, rolesFor } from './submission-plan.mjs';
 
 const entry = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
 const git = (...args) => runGit(args).stdout;
@@ -33,6 +33,32 @@ export function checkoutPrefix() {
 
 export function gitDirectory() {
   return git('rev-parse', '--absolute-git-dir').trim();
+}
+
+export function participantCheckout(repository, initialize = false) {
+  if (checkoutPrefix() !== 'coursework/B2-2/') return null;
+  if (!isRepository(repository)) throw new Error('coordinator plan has an invalid GitHub repository');
+  const cwd = resolve('artifacts', 'b2-2', 'checkouts', repository.toLowerCase());
+  if (!existsSync(join(cwd, '.git'))) {
+    if (!initialize) throw new Error('run join to create the participant checkout first');
+    runGit(['init', '-q', '-b', 'main', '--', cwd]);
+  }
+  return cwd;
+}
+
+export function fetchSubmissionPlan({ repository, base, tip }, cwd) {
+  if (!isRepository(repository) || !isOid(base) || !isOid(tip)) {
+    throw new Error('coordinator plan has an invalid repository or commit ID');
+  }
+  const onto = 'refs/remotes/upstream/main';
+  const hasCommit = (ref) => spawnSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd }).status === 0;
+  if (!hasCommit(base) || !hasCommit(tip) || !hasCommit(onto)) {
+    runGit([...credential, 'fetch', '--no-tags', '--', githubRemote(repository),
+      `+refs/heads/main:${onto}`, '+refs/heads/b2-2/submission-plan:refs/remotes/upstream/b2-2/submission-plan'], { cwd });
+  }
+  if (!hasCommit(base) || !hasCommit(tip)) throw new Error(`the saved plan was not found in ${repository}; ask the coordinator to verify the published plan branch`);
+  if (cwd && !hasCommit('HEAD')) runGit(['switch', '-c', 'main', onto], { cwd });
+  return onto;
 }
 
 export function publishPlan(repository, tip, cwd) {

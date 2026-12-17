@@ -122,6 +122,31 @@ async function server(t, { dir, env }) {
   ]);
 }
 
+test('join fetches the named submission repository into a separate monorepo checkout', { timeout: 30_000 }, async (t) => {
+  const f = fixture(t);
+  const { dir, env, git, run, commit } = f;
+  const base = commit('base.txt', 'base', 'Submission base');
+  git('switch', '-c', 'plan');
+  commit('role.txt', 'participant work', 'Role two', 'B2-2-Role: 2');
+  git('switch', 'main');
+  const remote = join(dir, 'remote.git');
+  git('init', '--bare', '-b', 'main', remote);
+  git('push', remote, 'main:refs/heads/main', 'plan:refs/heads/b2-2/submission-plan');
+  await run('init', ...settings, '--base', base, '--plan', 'plan');
+  const url = await server(t, f);
+  const project = join(dir, 'coursework/B2-2');
+  mkdirSync(project, { recursive: true });
+  env.GIT_CONFIG_GLOBAL = join(dir, 'gitconfig');
+  git('config', '--global', `url.${remote}.insteadOf`, 'https://github.com/example/fixture.git');
+  const { stdout } = await execFile(process.execPath, [cli, 'join', url], { cwd: project, env });
+  assert.match(stdout, /Prepared feature\/b2-2\/participant-2/);
+  const child = join(project, 'artifacts/b2-2/checkouts/example/fixture');
+  assert.equal(git('-C', child, 'branch', '--show-current'), 'feature/b2-2/participant-2');
+  assert.equal(readFileSync(join(child, 'role.txt'), 'utf8'), 'participant work\n');
+  assert.equal(git('rev-parse', 'HEAD'), base);
+  assert.equal(git('branch', '--show-current'), 'main');
+});
+
 test('selective rebase, authenticated progress, and deterministic submission', { timeout: 30_000 }, async (t) => {
   const f = fixture(t);
   const { dir, git, run, commit } = f;

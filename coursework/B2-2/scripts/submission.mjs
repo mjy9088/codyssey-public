@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { parseArgs } from 'node:util';
-import { captureHistory, checkoutPrefix, gitDirectory, planBase, planCommits, prepareBranch, publishCourseworkPlan, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
+import { captureHistory, checkoutPrefix, fetchSubmissionPlan, gitDirectory, participantCheckout, planBase, planCommits, prepareBranch, publishCourseworkPlan, publishPlan, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
 import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
 import { createPullRequest, teamRepository } from '../src/submission-process.mjs';
 import { renderSubmission } from '../src/submission-report.mjs';
@@ -129,8 +129,12 @@ async function main([command, ...args]) {
     const client = coordinator(args[0], { gitDirectory: gitDirectory(), register: true });
     const status = await client.join();
     console.log(`Joined as participant ${status.participant}.`);
+    const cwd = participantCheckout(status.plan.repository, !status.progress[status.participant]);
+    if (cwd) console.log(`Participant checkout: ${cwd}`);
     if (status.progress[status.participant]) return;
-    return prepare(client, status, status.participant, 'refs/remotes/upstream/main');
+    const onto = fetchSubmissionPlan(status.plan, cwd ?? undefined);
+    if (cwd) process.chdir(cwd);
+    return prepare(client, status, status.participant, onto);
   }
   const values = options(command, args);
   const get = (name) => required(values, name);
@@ -160,7 +164,10 @@ async function main([command, ...args]) {
       break;
     case 'prepare': {
       const client = connect();
-      await prepare(client, await client.status(), number(get('participant'), 'participant'), get('onto'));
+      const status = await client.status();
+      const cwd = participantCheckout(status.plan.repository);
+      if (cwd) process.chdir(cwd);
+      await prepare(client, status, number(get('participant'), 'participant'), get('onto'));
       break;
     }
     case 'pr': {
@@ -171,6 +178,8 @@ async function main([command, ...args]) {
       const prepared = progress[participant];
       if (!prepared) throw new Error('prepare and record your branch before opening a PR');
       if (prepared.pullRequest) throw new Error(`PR already recorded: ${prepared.pullRequest}`);
+      const cwd = participantCheckout(plan.repository);
+      if (cwd) process.chdir(cwd);
       requireNoGitOperation();
       const branch = participantBranch(participant);
       const head = resolveCommit(`refs/heads/${branch}`);
@@ -185,9 +194,14 @@ async function main([command, ...args]) {
       break;
     }
     case 'record': {
+      const client = connect();
+      if (!values.state && checkoutPrefix() === 'coursework/B2-2/') {
+        const { plan } = await client.status();
+        process.chdir(participantCheckout(plan.repository));
+      }
       requireNoGitOperation();
       const head = resolveCommit(get('head'));
-      const record = await connect().record({
+      const record = await client.record({
         head, account: values.account, issue: values.issue, pullRequest: values.pr, reviews: values.review,
       });
       console.log(`Recorded ${record.head}.`);
