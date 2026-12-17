@@ -1,4 +1,4 @@
-export const cliVersion = "15.37.0"
+export const cliVersion = "16.0.0"
 
 export const help = `Usage: sh scripts/firebase-live.sh COMMAND [OPTIONS]
 

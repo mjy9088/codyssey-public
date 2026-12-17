@@ -39,7 +39,7 @@ case $action in
       set -- bootstrap
     fi
     if [ "$#" -gt 0 ]; then set -- -- "$@"; fi
-    exec mise exec -- just "$@"
+    exec mise exec -- "$templates/bin/just" "$@"
     ;;
 esac
 project=$(pwd -P)

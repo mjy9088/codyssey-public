@@ -3,7 +3,8 @@ services:
     build: .
     network_mode: none
     read_only: true
-    tmpfs: [/tmp]
+    # The offline submission fixture executes its gh stub and Git hook here.
+    tmpfs: ["/tmp:exec,nosuid,nodev"]
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
   vm:

@@ -180,7 +180,9 @@ jobs:
         env:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}
           MISE_AUTO_INSTALL: 'false'
-        run: mise run course B3-1 test docker azure
+        run: |
+          mise install just
+          mise run course B3-1 test docker azure
       - name: Exercise B3-1 AWS Emulator deploy, inspect, and teardown
         env:
           MISE_TRUSTED_CONFIG_PATHS: ${{ github.workspace }}

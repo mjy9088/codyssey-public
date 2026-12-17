@@ -13,9 +13,7 @@ export function resetProtectedMain(repository, pushMain) {
     && rule.source?.toLowerCase() === repository.toLowerCase());
   if (previous) api(`${endpoint}/${previous.id}`, '--method', 'DELETE');
 
-  try {
-    return pushMain();
-  } finally {
+  function restoreMainProtection() {
     try {
       execFileSync('gh', ['api', '--hostname', 'github.com', endpoint, '--method', 'POST', '--input', '-'], {
         input: JSON.stringify({
@@ -39,6 +37,12 @@ export function resetProtectedMain(repository, pushMain) {
     } catch (error) {
       throw new Error(`could not restore ${name} in ${repository}: ${error.message}`, { cause: error });
     }
+  }
+
+  try {
+    return pushMain();
+  } finally {
+    restoreMainProtection();
   }
 }
 

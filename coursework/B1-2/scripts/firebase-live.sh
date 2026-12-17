@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
-image=benchbook-firebase-operator:15.37.0
+image=benchbook-firebase-operator:16.0.0
 mode=${1:---help}
 
 case "$mode" in

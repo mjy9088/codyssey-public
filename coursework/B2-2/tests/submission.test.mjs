@@ -14,7 +14,8 @@ const cli = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url))
 const gitAdapter = new URL('../src/submission-git.mjs', import.meta.url).href;
 const githubAdapter = new URL('../src/submission-process.mjs', import.meta.url).href;
 
-test('five participants resolve three conflicts each and close all submission work', { timeout: 150_000 }, async (t) => {
+// QEMU runs the Git commands and Node-based GitHub stub under CPU emulation.
+test('five participants resolve three conflicts each and close all submission work', { timeout: 300_000 }, async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'b2-2-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const source = join(dir, 'source');
