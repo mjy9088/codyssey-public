@@ -88,6 +88,8 @@ mise exec -- just --justfile workflow.just submit join 'http://coordinator-host:
 ```
 
 The submission recipe runs directly with Node from mise.
+On macOS or Linux in the monorepo, `just submit join` also works when native Just discovers
+the root Justfile. The root recipe forwards B2-2 commands issued from the project directory.
 
 When the local plan or base ref is missing, `join` fetches it from the GitHub repository selected
 by the coordinator. From the monorepo the command prints a separate checkout path under
