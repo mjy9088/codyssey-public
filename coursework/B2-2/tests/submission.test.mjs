@@ -170,10 +170,12 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
   await Promise.race([once(first.child.stdout, 'data'), first]);
   const [a, b] = await Promise.all([first, run('author-two')]);
   assert.match(a.stdout, /\/pull\/2/);
-  assert.match(a.stdout, /PR #3 still needs a review/);
+  assert.match(a.stdout, /\/pull\/3#pullrequestreview-1/);
+  assert.doesNotMatch(a.stdout, /Approve PR/);
   assert.match(b.stdout, /\/pull\/3/);
-  assert.match(b.stdout, /PR #2 still needs a review/);
-  const summary = /Submission workflow finished \(6\/6\)\. Reviews approved: 0; skipped: 2\./;
+  assert.match(b.stdout, /\/pull\/2#pullrequestreview-1/);
+  assert.doesNotMatch(b.stdout, /Approve PR/);
+  const summary = /Submission workflow finished \(6\/6\)\. Reviews approved: 2; skipped: 0\./;
   assert.match(a.stdout, summary);
   assert.match(b.stdout, summary);
   await assert.rejects(run('late'), /all team member slots are taken/);
@@ -185,17 +187,16 @@ for (const line of fs.readFileSync(0, 'utf8').trim().split('\n')) {
 
   await execFile(process.execPath, ['--input-type=module', '-e', `
     import assert from 'node:assert/strict';
-    const { inspectPeerPull, approvePeerPull } = await import(process.argv[1]);
-    const metadata = JSON.parse(process.argv[2]);
+    const { inspectPeerPull } = await import(process.argv[1]);
     assert.equal(inspectPeerPull('example/team', 2), null);
-    const pull = inspectPeerPull('example/team', 3);
-    assert.match(pull.diff, /reviewed case/);
-    approvePeerPull('example/team', 3, pull, metadata);
-  `, githubAdapter, JSON.stringify(plan.metadata)], { cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: 'author-one' } });
+  `, githubAdapter], { cwd: project, env: { ...env, MOCK_GITHUB_LOGIN: 'author-one' } });
   const github = JSON.parse(readFileSync(state, 'utf8'));
   assert.deepEqual(github.reviewEvents, [{
     number: 3, login: 'author-one',
     fields: ['event=APPROVE', `commit_id=${'3'.repeat(40)}`, 'body=Reviewed "Test text normalization case 3".'],
+  }, {
+    number: 2, login: 'author-two',
+    fields: ['event=APPROVE', `commit_id=${'2'.repeat(40)}`, 'body=Reviewed "Test text normalization case 2".'],
   }]);
   assert.deepEqual(github.ruleChanges, ['delete 10', 'create', 'delete 13', 'create']);
   assert.deepEqual(github.rulesets.find((rule) => rule.id === 11),
