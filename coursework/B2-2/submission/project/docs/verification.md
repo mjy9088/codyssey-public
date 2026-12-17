@@ -26,7 +26,8 @@ These results establish that the planned conflicts are reproducible.
 ## Check the team's GitHub and resolution records
 
 Use a real PR number and its linked issue number. Compare the authors and
-results with the records in [conflict-resolution.md](conflict-resolution.md).
+results with the [individual conflict records](conflicts/). To find a recorded
+resolution commit, run `git log -1 --format=%H origin/main -- docs/conflicts/participant-1-changelog.md`.
 
 ```sh
 repo=$(gh repo view --json nameWithOwner --jq '.nameWithOwner')
@@ -39,6 +40,13 @@ git diff "${resolution}^1" "$resolution"
 git diff "${resolution}^2" "$resolution"
 git log --first-parent --merges --oneline origin/main
 node --test
+```
+
+Verify that these two lists are empty after the workflow reports completion.
+
+```sh
+gh pr list --state open
+gh issue list --state open
 ```
 
 Check that each participant has at least three conflict records, that their

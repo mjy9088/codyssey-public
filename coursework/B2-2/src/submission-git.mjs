@@ -1,7 +1,7 @@
-import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 const mainRef = 'refs/heads/main';
 const planRef = 'refs/heads/submission-plan';
@@ -91,8 +91,10 @@ export function resetSubmission(repository, teamSize, resetMain) {
   });
 }
 
+export const featureBranch = (participant, work) => `feature/participant-${participant}/${work}`;
+
 export function publishBranch(repository, participant, work) {
-  const branch = `feature/participant-${participant}/${work}`;
+  const branch = featureBranch(participant, work);
   const remote = remoteUrl(repository);
   return withCheckout((cwd) => {
     git(cwd, 'fetch', '--no-tags', remote, `${planRef}:${trackingPlan}`);
@@ -103,5 +105,63 @@ export function publishBranch(repository, participant, work) {
     if (commits.length !== 1) throw new Error(`expected one plan commit for participant ${participant} (${work})`);
     git(cwd, 'push', remote, `${commits[0]}:refs/heads/${branch}`);
     return branch;
+  });
+}
+
+export function resolveBranch(repository, participant, work, pull, resolutionCommit) {
+  const branch = featureBranch(participant, work);
+  const remote = remoteUrl(repository);
+  const { path } = exerciseFiles(participant)[work];
+  return withCheckout((cwd) => {
+    const trackingMain = 'refs/remotes/submission/main';
+    git(cwd, 'fetch', '--no-tags', remote, `${mainRef}:${trackingMain}`, `refs/heads/${branch}:refs/heads/${branch}`);
+    const main = git(cwd, 'rev-parse', trackingMain);
+    git(cwd, 'switch', branch);
+    const head = git(cwd, 'rev-parse', 'HEAD');
+    // Scope the merge to the exact main snapshot that will be recorded.
+    const merge = spawnSync('git', ['merge', '--no-commit', '--no-ff', main], { cwd, encoding: 'utf8' });
+    if (merge.error) throw merge.error;
+    const status = git(cwd, 'status', '--porcelain=v1', '--', path);
+    const expected = work === 'examples' ? 'UD' : 'UU';
+    if (merge.status !== 1 || status !== `${expected} ${path}`
+        || git(cwd, 'diff', '--name-only', '--diff-filter=U') !== path) {
+      throw new Error(`PR #${pull}: expected ${expected} ${path}; observed ${status || 'no conflict'}\n${merge.stdout}${merge.stderr}`);
+    }
+    const stages = git(cwd, 'ls-files', '--unmerged', '--', path);
+    let decision;
+    if (work === 'changelog') {
+      const own = git(cwd, 'show', `:2:${path}`);
+      const incomingNote = git(cwd, 'show', `:3:${path}`).split('\n').at(-1);
+      writeFileSync(join(cwd, path), `${own}\n${incomingNote}\n`);
+      decision = 'Keep both entries so the changelog describes lowercasing and trimming.';
+    } else {
+      git(cwd, 'checkout', '--ours', '--', path);
+      decision = 'Keep the expanded example because it documents a mixed-case input.';
+      if (work === 'tests') {
+        const fixture = `cases/participant-${participant}-tabs.json`;
+        writeFileSync(join(cwd, fixture), git(cwd, 'show', `:3:${path}`) + '\n');
+        git(cwd, 'add', '--', fixture);
+        decision = 'Keep the mixed-case fixture and move tab coverage into its own fixture.';
+      }
+    }
+    git(cwd, 'add', '--', path);
+    execFileSync(process.execPath, ['--test'], { cwd, stdio: 'pipe' });
+    const record = `docs/conflicts/participant-${participant}-${work}.md`;
+    mkdirSync(dirname(join(cwd, record)), { recursive: true });
+    writeFileSync(join(cwd, record), [
+      `# Participant ${participant} · ${work}`, '',
+      `[PR #${pull}](https://github.com/${repository}/pull/${pull})`, '',
+      'This conflict was reproduced and resolved by the submission script.', '',
+      `- PR head before merge: \`${head}\``,
+      `- Main before merge: \`${main}\``,
+      `- Resolution: ${decision}`,
+      '- Verification: `node --test` passed.', '',
+      '\`\`\`text', `git merge --no-commit --no-ff ${main}`, status, stages, '\`\`\`', '',
+    ].join('\n'));
+    git(cwd, 'add', '--', record);
+    git(cwd, 'commit', '-m', render(resolutionCommit, { work, participant }),
+      '-m', `Role: participant-${participant}`);
+    git(cwd, 'push', remote, `HEAD:refs/heads/${branch}`);
+    return git(cwd, 'rev-parse', 'HEAD');
   });
 }

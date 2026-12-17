@@ -77,7 +77,7 @@ export function inspectPeerPull(repository, number) {
   return { ...pull, diff };
 }
 
-export function approvePeerPull(repository, number, pull, metadata) {
+export function approvePeerPull(repository, number, pull, approvalBody) {
   const current = JSON.parse(gh('pr', 'view', String(number), '--repo', `github.com/${repository}`,
     '--json', 'headRefOid,state'));
   if (current.state !== 'OPEN' || current.headRefOid !== pull.headRefOid) {
@@ -85,19 +85,31 @@ export function approvePeerPull(repository, number, pull, metadata) {
   }
   return gh('api', '--hostname', 'github.com', `repos/${repository}/pulls/${number}/reviews`,
     '--method', 'POST', '-f', 'event=APPROVE', '-f', `commit_id=${pull.headRefOid}`,
-    '-f', `body=${render(metadata.approvalBody, { title: pull.title })}`, '--jq', '.html_url');
+    '-f', `body=${approvalBody}`, '--jq', '.html_url');
 }
 
-export function mergePull(repository, number) {
+export function mergePull(repository, number, issue, branch, head) {
   const target = `github.com/${repository}`;
   const view = () => JSON.parse(gh('pr', 'view', String(number), '--repo', target,
-    '--json', 'headRefOid,state,url,reviewDecision'));
+    '--json', 'headRefOid,state,url,reviewDecision,baseRefName,headRefName,isCrossRepository,closingIssuesReferences'));
   const pull = view();
-  if (pull.state === 'MERGED') return pull.url;
-  if (pull.state !== 'OPEN' || pull.reviewDecision !== 'APPROVED') {
-    throw new Error(`PR #${number} is not open with an approval`);
+  const linked = pull.closingIssuesReferences.some(({ number: linkedNumber, repository: source }) =>
+    linkedNumber === issue && `${source.owner.login}/${source.name}`.toLowerCase() === repository.toLowerCase());
+  if (pull.baseRefName !== 'main' || pull.headRefName !== branch || pull.isCrossRepository || !linked) {
+    throw new Error(`PR #${number} does not match the expected branch and linked issue #${issue}`);
   }
-  gh('pr', 'merge', String(number), '--repo', target, '--merge', '--match-head-commit', pull.headRefOid);
-  if (view().state !== 'MERGED') throw new Error(`PR #${number} has not merged yet`);
+  if (head && pull.headRefOid !== head) throw new Error(`PR #${number} has not reached the resolved commit`);
+  if (pull.state !== 'MERGED') {
+    if (pull.state !== 'OPEN' || pull.reviewDecision !== 'APPROVED') {
+      throw new Error(`PR #${number} is not open with an approval`);
+    }
+    gh('pr', 'merge', String(number), '--repo', target, '--merge', '--match-head-commit', pull.headRefOid);
+    if (view().state !== 'MERGED') throw new Error(`PR #${number} has not merged yet`);
+  }
+  const issueState = () => gh('issue', 'view', String(issue), '--repo', target, '--json', 'state', '--jq', '.state');
+  if (issueState() !== 'CLOSED') {
+    gh('issue', 'close', String(issue), '--repo', target);
+    if (issueState() !== 'CLOSED') throw new Error(`issue #${issue} is still open after merging PR #${number}`);
+  }
   return pull.url;
 }

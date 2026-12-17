@@ -1,25 +1,25 @@
-import { publishBranch, resetSubmission } from '../src/submission-git.mjs';
+import { featureBranch, publishBranch, resetSubmission, resolveBranch } from '../src/submission-git.mjs';
 import { approvePeerPull, closeOpenWork, inspectPeerPull, mergePull, openIssue, openPull, resetProtectedMain } from '../src/submission-process.mjs';
 import { joinCoordinator, listen } from '../src/submission-sync.mjs';
 
-async function review(repository, number, metadata) {
+function review(repository, number, approvalBody, head) {
   const pull = inspectPeerPull(repository, number);
   if (!pull) {
     console.log(`PR #${number} cannot be reviewed by the current account.`);
     return 'skipped';
   }
+  if (head && pull.headRefOid !== head) throw new Error(`PR #${number} has not reached the resolved commit`);
   console.log(`Review PR #${number}: ${pull.title}\n${pull.diff}`);
-  console.log(approvePeerPull(repository, number, pull, metadata));
+  console.log(approvePeerPull(repository, number, pull, approvalBody));
   return 'approved';
 }
 
-const stageNames = { issue: 'Issue', pull: 'PR', review: 'Review', merge: 'Merge' };
+const stageNames = { issue: 'Issue', pull: 'PR', review: 'Review', merge: 'Merge', resolve: 'Resolve conflict' };
 
 function showProgress({ state, completed, total, approved, skipped, phase, participant, work, outcome, reason }) {
   const count = `${completed}/${total}`;
   if (state === 'done') {
     console.log(`Submission workflow finished (${count}). Reviews approved: ${approved}; skipped: ${skipped}.`);
-    console.log('Approved setup PRs merged. Resolve the remaining PR conflicts using docs/conflict-resolution.md.');
   } else if (state === 'failed') {
     console.error(`Submission workflow stopped (${count}). ${reason}`);
     process.exitCode = 1;
@@ -30,14 +30,18 @@ function showProgress({ state, completed, total, approved, skipped, phase, parti
 }
 
 function executeTask(task, { repository, participant, teamSize, metadata }) {
-  if (task.kind === 'review') return review(repository, task.number, metadata);
-
+  const work = metadata.work.find(({ id }) => id === task.work);
+  if (task.kind === 'review') return review(repository, task.number, work.approvalBody, task.head);
+  if (task.kind === 'resolve') {
+    const head = resolveBranch(repository, participant, work.exercise, task.number, metadata.resolutionCommit);
+    console.log(`Resolved PR #${task.number} at ${head}`);
+    return head;
+  }
   if (task.kind === 'merge') {
-    console.log(mergePull(repository, task.number));
+    console.log(mergePull(repository, task.number, task.issue, featureBranch(task.author, work.id), task.head));
     return;
   }
 
-  const work = metadata.work.find(({ id }) => id === task.work);
   const values = { participant, target: work.seed ? participant % teamSize + 1 : participant };
   const url = task.kind === 'issue'
     ? openIssue(repository, values, work)
