@@ -1,6 +1,0 @@
-{
-  "2": ["src", "scripts/submission.mjs"],
-  "3": ["README.md", "SUBMISSION.md", "docs", "submission-roles.json", "workflow.just"],
-  "4": ["tests", "verify", "scripts/verify.sh"],
-  "5": [".dockerignore", ".gitignore", ".mise.toml", "Dockerfile", "compose.yaml"]
-}

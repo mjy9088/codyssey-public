@@ -14,8 +14,8 @@ temporary and contains only synthetic data. No command targets this repository's
 handles Unicode code points. These are initial shared-work examples, not attributed team contributions.
 See `docs/CONTRIBUTING.md`, `docs/conflict-resolution.md`, and `docs/troubleshooting-log.md`.
 
-For a real team, [SUBMISSION.md](SUBMISSION.md) describes the coordinator reset, role assignments,
-participant rebase, and linked PR workflow. The Docker and guest checks
+For a real team, [SUBMISSION.md](SUBMISSION.md) describes the repository reset, participant
+assignments, and linked PR workflow. The Docker and guest checks
 use only disposable repositories and local loopback; they do not authenticate to GitHub.
 
 The evaluation explicitly requires collaboration records and a submission index. These files

@@ -1,57 +1,19 @@
 # Submission Handoff
 
-Use the submission workflow in a dedicated GitHub repository with your team's own accounts.
-Use Just, Node.js 22+, the Git already available on your machine, and GitHub CLI (`gh`).
-Sign in with `gh auth login` on each machine. The workflow uses that session.
-
-## Start the coordinator
-
-From `coursework/B2-2`, run:
+Run both commands from `coursework/B2-2` with Just and Node available and with Git and `gh` already
+configured to access the team repository.
 
 ```sh
 just submit start example/b2-2-team 3
-```
-
-The coordinator needs GitHub administrator access. Each start **resets the specified repository**.
-It force-pushes the submission baseline to `main`, replaces `b2-2/submission-plan`, deletes every
-other remote branch, and closes every open PR and issue. Closed items retain their history.
-The destination must use `main` as its default branch. Git uses an atomic push with an explicit
-lease on every affected branch. The workflow temporarily suspends its own **B2-2 PR-only main**
-ruleset for the reset and restores it before accepting participants. Other repository rules still apply.
-
-The monorepo workflow uses an empty baseline and builds the plan from committed B2-2 files and
-[role assignments](submission-roles.json) at `HEAD`. In a standalone team clone, check out a
-linear plan branch based on the fetched `origin/main`, with assigned commits carrying a
-`B2-2-Role: 2` through `B2-2-Role: 5` trailer. The reset uses the plan's merge base
-with `origin/main` as its baseline.
-
-The coordinator is participant 1. Leave `start` running and share one reachable URL with the team.
-The server binds to all IPv4 interfaces. Anyone who can reach it can claim an available slot,
-so use a trusted network. Each start creates a new in-memory session.
-
-| Team size | Participant 1 | Participant 2 | Participant 3 | Participant 4 | Participant 5 |
-| --- | --- | --- | --- | --- | --- |
-| 3 | Coordinator | 2, 4 | 3, 5 | — | — |
-| 4 | Coordinator | 2, 5 | 3 | 4 | — |
-| 5 | Coordinator | 2 | 3 | 4 | 5 |
-
-## Join and publish
-
-Each participant runs the following from their own checkout. Participants need write access to
-the team repository.
-
-```sh
 just submit join http://coordinator-host:8212
 ```
 
-In Windows PowerShell, select the project Justfile explicitly:
+The coordinator runs `start` in one terminal and keeps it open. It force-pushes an empty
+baseline to `main`, publishes a fresh submission plan from the committed B2-2 files, deletes
+other remote branches, and closes open PRs and issues in the target repository. The destination
+must allow those changes. Share the coordinator's reachable address on port 8212.
 
-```powershell
-mise exec -- just --justfile workflow.just submit join 'http://coordinator-host:8212'
-```
-
-Each invocation takes the next available participant number. The command prints that number and,
-from the monorepo, its checkout path. It fetches the plan when needed, rebases your assigned commits, pushes a
-feature branch to the team repository, and opens an issue and a PR with a closing reference.
-Use `--local` to prepare without publishing. Review and merge PRs on GitHub, and record actual
-team evidence there.
+Each team member runs `join` once. The coordinator occupies slot 1, and successive joins receive
+slots 2 onward. Each join fetches its assigned commit into a temporary Git checkout, pushes a
+feature branch, and creates an issue and a linked PR against `main`. Team members review and
+merge PRs on GitHub.
