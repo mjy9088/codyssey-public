@@ -1,0 +1,73 @@
+{
+  "baselineCommit": "Initialize text normalization project",
+  "planCommit": "Collect independent submission branches",
+  "work": [
+    {
+      "id": "changelog-seed",
+      "exercise": "changelog",
+      "seed": true,
+      "roleCommit": "docs: document trimming of surrounding whitespace for participant {target}",
+      "issueTitle": "Document surrounding whitespace handling ({target})",
+      "issueBody": "Describe trimming in participant {target}’s changelog. This gives their parallel changelog update a shared line to reconcile. Check the diff in GitHub.",
+      "pullTitle": "Document surrounding whitespace handling ({target})",
+      "pullBody": "Describe trimming in participant {target}’s changelog. This gives their parallel changelog update a shared line to reconcile. Check the diff in GitHub.",
+      "approvalBody": "Automated exercise review · The changelog entry describes trimming the input at its edges. Internal whitespace is handled separately, so this wording does not imply that every space is removed."
+    },
+    {
+      "id": "examples-seed",
+      "exercise": "examples",
+      "seed": true,
+      "roleCommit": "docs: retire a duplicate normalization example for participant {target}",
+      "issueTitle": "Retire a duplicate normalization example ({target})",
+      "issueBody": "Remove participant {target}’s example because the project README already explains normalization. Verify the diff contains only the intended example deletion.",
+      "pullTitle": "Retire a duplicate normalization example ({target})",
+      "pullBody": "Remove participant {target}’s example because the project README already explains normalization. Verify the diff contains only the intended example deletion.",
+      "approvalBody": "Automated exercise review · The lone example duplicates the normalization steps already described in the README. Removing it leaves a single place to maintain that explanation."
+    },
+    {
+      "id": "tests-seed",
+      "exercise": "tests",
+      "seed": true,
+      "roleCommit": "test: cover tab normalization for participant {target}",
+      "issueTitle": "Cover tab normalization ({target})",
+      "issueBody": "Update participant {target}’s test case to include a tab and make that behavior visible. Run `node --test`.",
+      "pullTitle": "Cover tab normalization ({target})",
+      "pullBody": "Update participant {target}’s test case to include a tab and make that behavior visible. Run `node --test`.",
+      "approvalBody": "Automated exercise review · The fixture places a tab between words and expects one ordinary space in its place. This makes the tab case distinct from trimming either end."
+    },
+    {
+      "id": "changelog",
+      "roleCommit": "docs: update the changelog for participant {participant}",
+      "issueTitle": "Document normalization behavior ({participant})",
+      "issueBody": "Describe one aspect of normalization in the changelog.",
+      "pullTitle": "Update the changelog ({participant})",
+      "pullBody": "Describe lowercasing in the changelog so readers know what happens to mixed-case input. Inspect the changelog diff and reconcile both behavior descriptions.",
+      "exercise": "changelog",
+      "seed": false,
+      "approvalBody": "Automated exercise review · The merge keeps separate entries for lowercasing and trimming. Keeping both operations explicit makes the changelog match what readers will see in the output."
+    },
+    {
+      "id": "examples",
+      "roleCommit": "docs: reorganize examples for participant {participant}",
+      "issueTitle": "Maintain normalization examples ({participant})",
+      "issueBody": "Improve how readers discover normalization examples.",
+      "pullTitle": "Maintain normalization examples ({participant})",
+      "pullBody": "Expand the example with a mixed-case input for readers. Review both outcomes before deciding whether to retain this file or move its content into the README.",
+      "exercise": "examples",
+      "seed": false,
+      "approvalBody": "Automated exercise review · The restored example retains the whitespace case and adds a separate mixed-case input. That makes the reason for keeping the file visible in the diff."
+    },
+    {
+      "id": "tests",
+      "roleCommit": "test: extend normalization case for participant {participant}",
+      "issueTitle": "Cover text normalization case {participant}",
+      "issueBody": "Add an input and expected result that exercise whitespace and case normalization.",
+      "pullTitle": "Test text normalization case {participant}",
+      "pullBody": "Extend the fixture to cover mixed case and repeated spaces. Preserve the tab coverage from the parallel change as a separate fixture when reconciling. Run `node --test`.",
+      "exercise": "tests",
+      "seed": false,
+      "approvalBody": "Automated exercise review · The merged fixtures cover repeated spaces and a tab independently. A new regression can therefore point to the input form that failed."
+    }
+  ],
+  "resolutionCommit": "merge: reconcile {work} changes for participant {participant}"
+}

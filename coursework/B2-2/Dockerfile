@@ -4,6 +4,7 @@ WORKDIR /app
 COPY src/ src/
 COPY tests/ tests/
 COPY scripts/submission.mjs scripts/submission.mjs
+COPY submission/ submission/
 COPY verify/check.sh verify/check.sh
 RUN chmod -R a+rX /app
 USER 1000:1000

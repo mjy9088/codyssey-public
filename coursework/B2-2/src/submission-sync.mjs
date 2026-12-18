@@ -1,100 +1,204 @@
-import { randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { dirname } from 'node:path';
-import { progressRecord } from './submission-plan.mjs';
+import { createServer, request } from 'node:http';
+import { createInterface } from 'node:readline';
 
-export function initializeState(path, plan) {
-  const tokens = Object.fromEntries(Array.from({ length: plan.teamSize }, (_, index) => [
-    index + 1, randomBytes(32).toString('hex'),
-  ]));
-  mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-  writeFileSync(path, JSON.stringify({ plan, tokens, progress: {} }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-}
+const frame = (value) => JSON.stringify(value) + '\n';
 
-export function readState(path) {
-  if (statSync(path).mode & 0o077) throw new Error('state contains participant tokens; restrict it with chmod 600');
-  return JSON.parse(readFileSync(path, 'utf8'));
-}
+export function listen(initialize, port, executeCoordinator, report = () => {}) {
+  let plan;
+  let tasks;
+  let cursor = 0;
+  let dispatched = false;
+  let finished = false;
+  let latest;
+  let approved = 0;
+  let skipped = 0;
+  const clients = [{ work: new Map() }];
 
-function saveState(path, state) {
-  const temporary = `${path}.${randomBytes(8).toString('hex')}.tmp`;
-  writeFileSync(temporary, JSON.stringify(state, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
-  try {
-    renameSync(temporary, path);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
-}
-
-async function readProgress(request) {
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request) {
-    length += chunk.length;
-    if (length <= 16_384) chunks.push(chunk);
-  }
-  if (length > 16_384) throw new Error('progress record is too large');
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-}
-
-export function listen(path, port) {
-  const state = readState(path);
-  let { progress } = state;
-  const { plan, tokens } = state;
-  const participants = new Map(Object.entries(tokens).map(([key, token]) => [`Bearer ${token}`, Number(key)]));
-  const server = createServer({ requestTimeout: 10_000 }, async (request, response) => {
-    const send = (status, data) => {
-      response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
-      response.end(JSON.stringify(data));
+  function progress(state, task, outcome, reason) {
+    latest = {
+      kind: 'progress', state, completed: cursor, total: tasks.length, approved, skipped,
+      ...(task && { phase: task.kind, participant: task.index + 1, work: task.work }),
+      ...(outcome && { outcome }),
+      ...(reason && { reason }),
     };
-    const participant = participants.get(request.headers.authorization);
-    if (!participant) return send(401, { error: 'invalid participant token' });
-    if (request.method === 'GET' && request.url === '/status') return send(200, { participant, plan, progress });
-    if (request.method !== 'PUT' || request.url !== '/progress') return send(404, { error: 'unknown endpoint' });
+    report(latest);
+    for (const { response } of clients) {
+      if (response && !response.destroyed) response.write(frame(latest));
+    }
+  }
 
-    let record;
-    try {
-      record = progressRecord(plan.repository, await readProgress(request));
-    } catch (error) {
-      return send(400, { error: error.message });
+  function finish(error) {
+    if (finished) return;
+    finished = true;
+    progress(error ? 'failed' : 'done', tasks[cursor], undefined, error);
+    for (const { response } of clients) {
+      if (response && !response.destroyed) response.end(frame(error ? { error } : { kind: 'done' }));
     }
-    const previous = progress[participant];
-    if (previous?.pullRequest && !record.pullRequest) {
-      return send(409, { error: 'evidence already exists; use record to update it explicitly' });
+    server.close();
+  }
+
+  function advance(task, result) {
+    let outcome;
+    if (task.kind === 'review') {
+      outcome = result === 'approved' ? 'approved' : 'skipped';
+      if (outcome === 'approved') approved += 1;
+      else skipped += 1;
     }
-    const updated = { ...progress, [participant]: record };
-    try {
-      saveState(path, { ...state, progress: updated });
-    } catch {
-      return send(500, { error: 'could not save coordinator state' });
+    cursor += 1;
+    dispatched = false;
+    progress('completed', task, outcome);
+    dispatch();
+  }
+
+  function complete(task, result) {
+    if (task.kind === 'issue' || task.kind === 'pull') {
+      if (!Number.isSafeInteger(result) || result < 1) {
+        return finish(`invalid ${task.kind} number from participant ${task.index + 1}`);
+      }
+      const work = clients[task.index].work;
+      work.set(task.work, { ...work.get(task.work), [task.kind]: result });
     }
-    progress = updated;
-    return send(200, record);
+    if (task.kind === 'resolve') {
+      if (typeof result !== 'string' || !/^[a-f0-9]{40}$/.test(result)) {
+        return finish(`invalid resolution commit from participant ${task.index + 1}`);
+      }
+      clients[task.index].work.get(task.work).head = result;
+    }
+    advance(task, result);
+  }
+
+  function dispatch() {
+    if (finished || dispatched) return;
+    const task = tasks[cursor];
+    if (!task) return finish();
+    if (clients.length <= plan.members) {
+      progress('waiting', { ...task, index: clients.length });
+      return;
+    }
+    const client = clients[task.index];
+    dispatched = true;
+    progress('running', task);
+    const requested = clients[task.peer ?? task.index].work.get(task.work);
+    const message = {
+      kind: task.kind,
+      work: task.work,
+      number: task.kind === 'pull' ? requested?.issue : requested?.pull,
+      ...(requested?.head && { head: requested.head }),
+      ...(task.kind === 'merge' && { issue: requested.issue, author: task.peer + 1 }),
+    };
+    if (task.index === 0) {
+      Promise.resolve().then(() => executeCoordinator(message, { ...plan, participant: 1, teamSize: plan.members + 1 }))
+        .then((result) => { if (!finished) complete(task, result); },
+          (error) => finish(`coordinator ${task.kind}: ${error.message}`));
+      return;
+    }
+    client.response.write(frame(message));
+  }
+
+  const server = createServer({ requestTimeout: 0 }, (input, response) => {
+    if (input.method !== 'POST' || input.url !== '/join') {
+      response.writeHead(404).end();
+      return;
+    }
+    if (!plan) {
+      response.writeHead(503).end('coordinator plan is unavailable');
+      return;
+    }
+    if (finished || clients.length > plan.members) {
+      response.writeHead(409).end('all team member slots are taken');
+      return;
+    }
+
+    const index = clients.length;
+    const client = { response, work: new Map() };
+    response.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+    response.write(frame({
+      kind: 'assigned', repository: plan.repository, participant: index + 1, teamSize: plan.members + 1, metadata: plan.metadata,
+    }));
+    if (latest) response.write(frame(latest));
+    clients.push(client);
+
+    createInterface({ input }).on('line', (line) => {
+      if (finished) return;
+      try {
+        const result = JSON.parse(line);
+        if (result.error) return finish(`participant ${index + 1}: ${result.error}`);
+        const task = tasks[cursor];
+        if (!dispatched || task.index !== index || task.kind !== result.kind) {
+          return finish(`unexpected submission result from participant ${index + 1}`);
+        }
+        complete(task, result.value);
+      } catch {
+        finish(`invalid submission result from participant ${index + 1}`);
+      }
+    });
+    response.once('close', () => {
+      if (!finished) finish(`participant ${index + 1} disconnected before the submission finished`);
+    });
+    dispatch();
   });
+
   return new Promise((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => resolve(server));
+    server.listen(port, '0.0.0.0', () => {
+      try {
+        plan = initialize();
+        const participants = Array.from({ length: plan.members + 1 }, (_, index) => index);
+        tasks = plan.metadata.work.flatMap(({ id, seed }, round) => [
+          ...participants.flatMap((index) => [
+            { kind: 'issue', index, work: id }, { kind: 'pull', index, work: id },
+          ]),
+          ...(seed === false ? participants.map((index) => ({ kind: 'resolve', index, work: id })) : []),
+          ...participants.map((index) => ({
+            kind: 'review', index, work: id,
+            peer: (index + 1 + round % plan.members) % participants.length,
+          })),
+          ...participants.map((peer) => ({ kind: 'merge', index: 0, work: id, peer })),
+        ]);
+        dispatch();
+        resolve(server);
+      } catch (error) {
+        server.close(() => reject(error));
+      }
+    });
   });
 }
 
-export function coordinator(address, token) {
-  const url = new URL(address);
-  if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || url.origin + '/' !== url.href) {
-    throw new Error('--server must be http://127.0.0.1:PORT (use an SSH tunnel for a remote coordinator)');
+export async function joinCoordinator(address, execute, report = () => {}) {
+  const output = request(new URL('/join', address), {
+    method: 'POST',
+    headers: { 'Transfer-Encoding': 'chunked' },
+  });
+  const connected = new Promise((resolve, reject) => {
+    output.once('response', resolve);
+    output.once('error', reject);
+  });
+  output.flushHeaders();
+  try {
+    const response = await connected;
+    if (response.statusCode !== 200) {
+      let message = '';
+      for await (const chunk of response) message += chunk.toString();
+      throw new Error(message || `coordinator returned ${response.statusCode}`);
+    }
+    for await (const line of createInterface({ input: response })) {
+      const task = JSON.parse(line);
+      if (task.error) throw new Error(task.error);
+      if (task.kind === 'done') return;
+      if (task.kind === 'progress') {
+        report(task);
+        continue;
+      }
+      try {
+        const result = await execute(task);
+        if (task.kind !== 'assigned') output.write(frame({ kind: task.kind, value: result }));
+      } catch (error) {
+        output.end(frame({ error: error.message }));
+        throw error;
+      }
+    }
+    throw new Error('coordinator disconnected before the submission finished');
+  } finally {
+    if (!output.writableEnded) output.end();
   }
-  if (!/^[0-9a-f]{64}$/.test(token ?? '')) throw new Error('set B2_2_TOKEN to your coordinator-issued participant token');
-  async function request(path, record) {
-    const response = await fetch(new URL(path, url), {
-      method: record ? 'PUT' : 'GET',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: record ? JSON.stringify(record) : undefined,
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(`coordinator ${response.status}: ${data.error}`);
-    return data;
-  }
-  return { status: () => request('/status'), record: (data) => request('/progress', data) };
 }

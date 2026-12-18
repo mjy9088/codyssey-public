@@ -1,107 +1,167 @@
-import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { commitRole, isOid, participantBranch, rolesFor } from './submission-plan.mjs';
-import { participantEnvironment } from './submission-process.mjs';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 
-const entry = fileURLToPath(new URL('../scripts/submission.mjs', import.meta.url));
-const git = (...args) => runGit(args).stdout;
+const mainRef = 'refs/heads/main';
+const planRef = 'refs/heads/submission-plan';
+const trackingPlan = 'refs/remotes/submission/plan';
+const templateRoot = 'coursework/B2-2/submission';
+const remoteUrl = (repository) => `https://github.com/${repository}.git`;
+const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
+export const render = (template, values) => template.replace(/\{(\w+)\}/g, (_, key) => String(values[key]));
 
-function runGit(args, options = {}) {
-  const result = spawnSync('git', args, { encoding: 'utf8', env: participantEnvironment(), ...options });
-  if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error(result.stderr?.trim() || `git ${args[0]} failed`);
-  return result;
-}
-
-export function resolveCommit(ref) {
-  return git('rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`).trim();
-}
-
-function requireAncestor(base, tip) {
+function withCheckout(operation) {
+  const cwd = mkdtempSync(join(tmpdir(), 'b2-2-'));
   try {
-    git('merge-base', '--is-ancestor', base, tip);
-  } catch (error) {
-    throw new Error(`commit ${base} must be an ancestor of ${tip}: ${error.message}`);
+    git(cwd, 'init', '-q');
+    return operation(cwd);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
   }
 }
 
-export function planCommits(base, tip) {
-  requireAncestor(base, tip);
-  const range = `${base}..${tip}`;
-  if (git('rev-list', '--min-parents=2', range)) throw new Error('the plan must be linear (no merge commits)');
-  // Read raw Git trailers, independent of the local trailer configuration's aliases and separators.
-  return git('-c', 'trailer.separators=:', 'log', '--reverse', '-z',
-    '--format=%H%x00%(trailers:key=B2-2-Role,valueonly,unfold)', range)
-    .split('\0').slice(0, -1).reduce((commits, value, index, fields) => {
-      if (index % 2 === 0) {
-        const role = commitRole(value, fields[index + 1]);
-        if (role !== null) commits.push({ oid: value, role });
-      }
-      return commits;
-    }, []);
+function exerciseFiles(participant) {
+  const fixture = (input, expected) => JSON.stringify({ input, expected }, null, 2) + '\n';
+  return {
+    changelog: {
+      path: participant === 1 ? 'changelog.md' : `docs/changelog/participant-${participant}.md`,
+      base: '# Changelog\n\n## Unreleased\n\n- Describe the normalization behavior here.\n',
+      seed: '# Changelog\n\n## Unreleased\n\n- Trim leading and trailing whitespace.\n',
+      resolve: '# Changelog\n\n## Unreleased\n\n- Convert text to lowercase.\n',
+    },
+    examples: {
+      path: `docs/examples/participant-${participant}.md`,
+      base: '# Normalization example\n\n`"  HELLO   WORLD  "` becomes `"hello world"`.\n',
+      seed: null,
+      resolve: '# Normalization examples\n\n`"  HELLO   WORLD  "` becomes `"hello world"`.\n\n`"Mixed CASE"` becomes `"mixed case"`.\n',
+    },
+    tests: {
+      path: `cases/participant-${participant}.json`,
+      base: fixture(`  Sample ${participant}  `, `sample ${participant}`),
+      seed: fixture(`  Sample\tTEXT ${participant}  `, `sample text ${participant}`),
+      resolve: fixture(`  Mixed   CASE ${participant}  `, `mixed case ${participant}`),
+    },
+  };
 }
 
-export function requireNoGitOperation() {
-  for (const path of ['rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'MERGE_HEAD', 'REVERT_HEAD', 'sequencer']) {
-    if (existsSync(git('rev-parse', '--git-path', path).trim())) {
-      throw new Error('finish or abort the in-progress Git operation first');
+function writeIndexFile(cwd, path, content) {
+  if (content === null) {
+    git(cwd, 'update-index', '--force-remove', '--', path);
+    return;
+  }
+  const oid = execFileSync('git', ['hash-object', '-w', '--stdin'], { cwd, encoding: 'utf8', input: content }).trim();
+  git(cwd, 'update-index', '--add', '--cacheinfo', `100644,${oid},${path}`);
+}
+
+export function resetSubmission(repository, teamSize, resetMain) {
+  const root = git(undefined, 'rev-parse', '--show-toplevel');
+  const source = git(root, 'rev-parse', 'HEAD');
+  const metadata = JSON.parse(git(root, 'show', `${source}:${templateRoot}/metadata.json`));
+  const members = teamSize - 1;
+
+  return withCheckout((cwd) => {
+    git(cwd, 'fetch', '--no-tags', root, source);
+    git(cwd, 'read-tree', `${source}:${templateRoot}/project`);
+    for (let participant = 1; participant <= teamSize; participant++) {
+      for (const { path, base } of Object.values(exerciseFiles(participant))) writeIndexFile(cwd, path, base);
     }
-  }
+    const base = git(cwd, 'commit-tree', git(cwd, 'write-tree'), '-m', metadata.baselineCommit);
+    const parents = [];
+    for (const work of metadata.work) {
+      for (let participant = 1; participant <= teamSize; participant++) {
+        git(cwd, 'read-tree', base);
+        const target = work.seed ? participant % teamSize + 1 : participant;
+        const values = { participant, target };
+        const file = exerciseFiles(target)[work.exercise];
+        writeIndexFile(cwd, file.path, work.seed ? file.seed : file.resolve);
+        parents.push('-p', git(cwd, 'commit-tree', git(cwd, 'write-tree'), '-p', base,
+          '-m', render(work.roleCommit, values), '-m', `Role: participant-${participant}\nWork: ${work.id}`));
+      }
+    }
+    const tip = git(cwd, 'commit-tree', `${base}^{tree}`, ...parents, '-m', metadata.planCommit);
+
+    const remote = remoteUrl(repository);
+    const heads = git(cwd, 'ls-remote', '--heads', remote);
+    const deletions = heads ? heads.split('\n').map((line) => line.split('\t')[1])
+      .filter((ref) => ref !== mainRef && ref !== planRef).map((ref) => `:${ref}`) : [];
+    resetMain(() => git(cwd, 'push', remote, `+${base}:${mainRef}`));
+    git(cwd, 'push', remote, `+${tip}:${planRef}`, ...deletions);
+    return { repository, members, metadata };
+  });
 }
 
-export function prepareBranch(plan, participant, ontoRef) {
-  const roles = rolesFor(plan.teamSize, participant);
-  const { base, tip } = plan;
-  if (!isOid(base) || !isOid(tip)) throw new Error('coordinator plan has invalid commit IDs');
-  const commits = planCommits(resolveCommit(base), resolveCommit(tip));
-  if (JSON.stringify(commits) !== JSON.stringify(plan.commits)) throw new Error('local commits do not match the coordinator plan');
-  const picks = commits.filter(({ role }) => roles.includes(role)).map(({ oid }) => oid);
-  if (!picks.length) return null;
-  const onto = resolveCommit(ontoRef);
-  requireAncestor(base, onto);
-  requireNoGitOperation();
-  if (git('status', '--porcelain', '--untracked-files=all')) throw new Error('prepare requires a clean working tree');
-  const branch = participantBranch(participant);
-  runGit(['switch', '--no-overwrite-ignore', '-c', branch, tip]);
-  try {
-    runGit(['-c', `core.abbrev=${tip.length}`, '-c', 'rebase.instructionFormat=%s',
-      '-c', 'rebase.missingCommitsCheck=ignore', 'rebase', '--interactive',
-      '--no-autostash', '--no-autosquash', '--no-rebase-merges', '--no-update-refs', '--no-fork-point',
-      '--reapply-cherry-picks', '--empty=stop', '--onto', onto, base], {
-      stdio: ['inherit', 'inherit', 'inherit'],
-      env: {
-        ...participantEnvironment(),
-        GIT_SEQUENCE_EDITOR: '"$B2_NODE" "$B2_ENTRY" _select',
-        B2_NODE: process.execPath,
-        B2_ENTRY: entry,
-        B2_PICKS: JSON.stringify(picks),
-      },
-    });
-  } catch (error) {
-    throw new Error(`rebase did not finish: ${error.message}. Inspect git status; if stopped, use git rebase --continue or --abort. Progress was not recorded.`);
-  }
-  return { branch, head: resolveCommit('HEAD') };
+export const featureBranch = (participant, work) => `feature/participant-${participant}/${work}`;
+
+export function publishBranch(repository, participant, work) {
+  const branch = featureBranch(participant, work);
+  const remote = remoteUrl(repository);
+  return withCheckout((cwd) => {
+    git(cwd, 'fetch', '--no-tags', remote, `${planRef}:${trackingPlan}`);
+    const entries = git(cwd, 'log', '-z', '--format=%H%x00%(trailers:key=Role,valueonly,unfold)%x00%(trailers:key=Work,valueonly,unfold)',
+      trackingPlan).split('\0');
+    const commits = entries.filter((_, index) => index % 3 === 0
+      && entries[index + 1]?.trim() === `participant-${participant}` && entries[index + 2]?.trim() === work);
+    if (commits.length !== 1) throw new Error(`expected one plan commit for participant ${participant} (${work})`);
+    git(cwd, 'push', remote, `${commits[0]}:refs/heads/${branch}`);
+    return branch;
+  });
 }
 
-// Invoked only by Git's sequence editor. Keep original order and refuse unexpected commands.
-export function selectTodo(path, picks) {
-  const expected = new Set(picks);
-  const selected = [];
-  for (const line of readFileSync(path, 'utf8').split('\n')) {
-    if (!line.trim() || line.startsWith('#')) continue;
-    const match = /^(?:pick|p) ([0-9a-f]+) /.exec(line);
-    if (!match || !isOid(match[1])) throw new Error('unexpected Git rebase instruction');
-    if (expected.delete(match[1])) selected.push(line);
-  }
-  if (expected.size !== 0) throw new Error('some assigned commits are missing from the rebase instructions');
-  writeFileSync(path, `${selected.join('\n')}\n`);
-}
-
-export function captureHistory(base, ref) {
-  const head = resolveCommit(ref);
-  requireAncestor(base, head);
-  const graph = git('--no-pager', 'log', '--graph', '--topo-order', '--no-color', '--no-decorate', '--no-notes',
-    '--no-show-signature', '--format=%H %P %s', `${base}..${head}`).trimEnd();
-  return { head, graph };
+export function resolveBranch(repository, participant, work, pull, resolutionCommit) {
+  const branch = featureBranch(participant, work);
+  const remote = remoteUrl(repository);
+  const { path } = exerciseFiles(participant)[work];
+  return withCheckout((cwd) => {
+    const trackingMain = 'refs/remotes/submission/main';
+    git(cwd, 'fetch', '--no-tags', remote, `${mainRef}:${trackingMain}`, `refs/heads/${branch}:refs/heads/${branch}`);
+    const main = git(cwd, 'rev-parse', trackingMain);
+    git(cwd, 'switch', branch);
+    const head = git(cwd, 'rev-parse', 'HEAD');
+    // Scope the merge to the exact main snapshot that will be recorded.
+    const merge = spawnSync('git', ['merge', '--no-commit', '--no-ff', main], { cwd, encoding: 'utf8' });
+    if (merge.error) throw merge.error;
+    const status = git(cwd, 'status', '--porcelain=v1', '--', path);
+    const expected = work === 'examples' ? 'UD' : 'UU';
+    if (merge.status !== 1 || status !== `${expected} ${path}`
+        || git(cwd, 'diff', '--name-only', '--diff-filter=U') !== path) {
+      throw new Error(`PR #${pull}: expected ${expected} ${path}; observed ${status || 'no conflict'}\n${merge.stdout}${merge.stderr}`);
+    }
+    const stages = git(cwd, 'ls-files', '--unmerged', '--', path);
+    let decision;
+    if (work === 'changelog') {
+      const own = git(cwd, 'show', `:2:${path}`);
+      const incomingNote = git(cwd, 'show', `:3:${path}`).split('\n').at(-1);
+      writeFileSync(join(cwd, path), `${own}\n${incomingNote}\n`);
+      decision = 'Keep both entries so the changelog describes lowercasing and trimming.';
+    } else {
+      git(cwd, 'checkout', '--ours', '--', path);
+      decision = 'Keep the expanded example because it documents a mixed-case input.';
+      if (work === 'tests') {
+        const fixture = `cases/participant-${participant}-tabs.json`;
+        writeFileSync(join(cwd, fixture), git(cwd, 'show', `:3:${path}`) + '\n');
+        git(cwd, 'add', '--', fixture);
+        decision = 'Keep the mixed-case fixture and move tab coverage into its own fixture.';
+      }
+    }
+    git(cwd, 'add', '--', path);
+    execFileSync(process.execPath, ['--test'], { cwd, stdio: 'pipe' });
+    const record = `docs/conflicts/participant-${participant}-${work}.md`;
+    mkdirSync(dirname(join(cwd, record)), { recursive: true });
+    writeFileSync(join(cwd, record), [
+      `# Participant ${participant} · ${work}`, '',
+      `[PR #${pull}](https://github.com/${repository}/pull/${pull})`, '',
+      'This conflict was reproduced and resolved by the submission script.', '',
+      `- PR head before merge: \`${head}\``,
+      `- Main before merge: \`${main}\``,
+      `- Resolution: ${decision}`,
+      '- Verification: `node --test` passed.', '',
+      '\`\`\`text', `git merge --no-commit --no-ff ${main}`, status, stages, '\`\`\`', '',
+    ].join('\n'));
+    git(cwd, 'add', '--', record);
+    git(cwd, 'commit', '-m', render(resolutionCommit, { work, participant }),
+      '-m', `Role: participant-${participant}`);
+    git(cwd, 'push', remote, `HEAD:refs/heads/${branch}`);
+    return git(cwd, 'rev-parse', 'HEAD');
+  });
 }

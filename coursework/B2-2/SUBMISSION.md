@@ -1,96 +1,32 @@
 # Submission Handoff
 
-The disposable lab is not evidence of human collaboration. Use the CLI below only in a
-separately authorized GitHub team repository, with real participants and their own accounts.
-Requirements: Node.js 22+, Git 2.45+, and GitHub CLI (`gh`) for the optional `pr` command.
-Run commands from your team clone; `cli` is the absolute path to this kit's `scripts/submission.mjs`.
-
-## 1. Pin the plan and start sync
-
-Participant 1 prepares a linear plan branch based on the team repository's `main`. Add one
-optional Git trailer to a planned commit's message, separated from the body by a blank line:
-
-```text
-B2-2-Role: 2
-```
-
-Valid values are 2–5. Untagged commits are not replayed. Keep shared prerequisites in the base,
-not in untagged or other participants' patches. Share the plan branch through the authorized team
-repository so each participant can fetch its objects. Choose the base SHA from before the planned work:
+Run `mise install` from `coursework/B2-2` to install the project's Node and GitHub CLI plus
+the repository's shared Just. Run the commands below from the same directory. If mise is
+outside your shell's active environment, prefix each command with `mise exec --`. Git and
+`gh` must already have access to the team repository.
 
 ```sh
-node "$cli" init --state artifacts/b2-2/state.json --repo "$team_repo" \
-  --team-size 3 --base "$base_sha" --plan "$plan_ref"
-node "$cli" serve --state artifacts/b2-2/state.json --port 8212
+just submit start example/b2-2-team 3
+just submit join http://coordinator-host:8212
 ```
 
-Use a private, ignored `artifacts/` directory (or keep the state outside the team clone).
-The state file contains the immutable plan, progress, and a different token per participant.
-Participant 1 shares each person only their own token from `tokens` through a private channel.
-Do not commit or share the state file. Run only one server for that file; restart `serve` with
-the same state to resume. The server binds loopback only. For a remote coordinator use an SSH
-tunnel to port 8212 (e.g. `ssh -N -L 8212:127.0.0.1:8212 coordinator-host`), not public HTTP.
+The coordinator runs `start` in one terminal and keeps it open. It force-pushes the committed
+neutral project from `submission/project/` to `main`, publishes a fresh plan, deletes
+other remote branches, and closes open PRs and issues in the target repository. Around the
+`main` push it replaces its own `B2-2 PR-only main` ruleset with an active rule requiring one
+approval. The destination must allow the reset and ruleset changes. Share the coordinator's
+reachable address on port 8212.
 
-| Team size | Participant 1 | Participant 2 | Participant 3 | Participant 4 | Participant 5 |
-| --- | --- | --- | --- | --- | --- |
-| 3 | Coordinator | 2, 4 | 3, 5 | — | — |
-| 4 | Coordinator | 2, 5 | 3 | 4 | — |
-| 5 | Coordinator | 2 | 3 | 4 | 5 |
+Each team member runs `join` once in a separate terminal and leaves it open until the workflow
+finishes. The coordinator assigns slots 2 onward and schedules issue creation and linked PR
+creation before reviews. Participants find their assigned commits by the `Role` trailer and
+publish their branches from temporary checkouts.
 
-## 2. Prepare the contribution and open a PR
-
-Set `B2_2_TOKEN` to your token without putting it in shell history. Use a clean personal clone
-with your own Git committer identity, `upstream` pointing at the approved team repository and
-`origin` at your personal fork. Fetch the plan as well as the current `upstream/main`:
-
-```sh
-server=http://127.0.0.1:8212
-node "$cli" status --server "$server"
-git fetch upstream main "$plan_branch"
-node "$cli" prepare --server "$server" --participant 2 --onto upstream/main
-```
-
-`prepare` rebases only the participant's assigned commits in plan order onto the supplied tip,
-preserves original Git authors, and records the new head. It does not overwrite an existing branch
-or modify the plan or `main`. On conflict, resolve and run `git rebase --continue`, then inspect
-the result and run `record --head HEAD` to sync. If you abort, do **not** push the aborted branch:
-it points at the unfiltered plan. Switch away and remove or rename the local branch before retrying.
-
-Inspect the commits and run the team's checks before explicitly publishing to your fork. Substitute
-your own branch number; the fork must have the same repository name as the team repository.
-
-```sh
-git push origin feature/b2-2/participant-2
-node "$cli" pr --server "$server" --title "$pr_title" --body "$pr_body"
-```
-
-`pr` uses the signed-in `gh` account, checks the fork branch against the recorded head, opens a
-PR against the approved team's `main`, and syncs its URL. It does not push a branch or request
-merge. You may open a PR yourself instead (including for the coordinator or unassigned work).
-If PR creation succeeded but sync failed, record the existing URL rather than opening another PR.
-
-## 3. Record evidence and generate the index
-
-Each participant records their actual GitHub login, contribution head, team issue, PR, and
-substantive review and response links. `--review` is repeatable. `record` replaces your entry;
-include any links you want to keep. `status` shows synchronized progress, not proof of reviews or merges.
-
-```sh
-node "$cli" record --server "$server" --head "$contribution_sha" \
-  --account "$github_login" --issue "$issue_url" --pr "$pr_url" \
-  --review "$review_url" --review "$response_url"
-```
-
-Participant 1 fetches and pins the actual team history after the merges. Use commit-pinned file
-links or PR discussion permalinks for the genuine conflict and troubleshooting records:
-
-```sh
-node "$cli" export --state artifacts/b2-2/state.json --history "$history_sha" \
-  --conflict "$conflict_url" --troubleshooting "$troubleshooting_url" \
-  > artifacts/b2-2/submission.md
-```
-
-The same saved progress and history SHA produce the same Markdown index and Git graph. Missing
-records leave the index marked Draft. The CLI checks link shape, not their contents or merge
-status; confirm those directly before hand-in. Only the minimum real submission evidence is an
-exception to the repo's no-run-transcripts rule. Never submit synthetic actors or placeholder links.
+The review round assigns each participant the next participant's PR. With a two-person team,
+the coordinator reviews the only participant's PR. An interactive client shows the diff and
+submits an approval through the signed-in `gh` account after the reviewer confirms. A client
+without interactive input leaves its assigned PR for manual review.
+The coordinator and joined terminals show the current stage and the number of completed steps.
+The final summary reports approvals and skipped reviews.
+Edit `submission/metadata.json` to change generated commit, issue, PR, and approval text.
+Review findings and merges remain on GitHub.

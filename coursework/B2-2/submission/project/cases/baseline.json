@@ -1,0 +1,4 @@
+{
+  "input": " Hello   WORLD ",
+  "expected": "hello world"
+}

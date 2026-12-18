@@ -1,135 +1,83 @@
-import { parseArgs } from 'node:util';
-import { captureHistory, planCommits, prepareBranch, requireNoGitOperation, resolveCommit, selectTodo } from '../src/submission-git.mjs';
-import { isRepository, participantBranch, rolesFor } from '../src/submission-plan.mjs';
-import { createPullRequest } from '../src/submission-process.mjs';
-import { renderSubmission } from '../src/submission-report.mjs';
-import { coordinator, initializeState, listen, readState } from '../src/submission-sync.mjs';
+import { featureBranch, publishBranch, resetSubmission, resolveBranch } from '../src/submission-git.mjs';
+import { approvePeerPull, closeOpenWork, inspectPeerPull, mergePull, openIssue, openPull, resetProtectedMain } from '../src/submission-process.mjs';
+import { joinCoordinator, listen } from '../src/submission-sync.mjs';
 
-const usage = `Usage: node scripts/submission.mjs <command> [options]
-  init    --state FILE --repo OWNER/REPO --team-size 3|4|5 --base REF --plan REF
-  serve   --state FILE [--port PORT]
-  status  --server URL
-  prepare --server URL --participant NUMBER --onto REF
-  pr      --server URL --title TITLE --body BODY
-  record  --server URL --head REF [--account LOGIN] [--issue URL] [--pr URL] [--review URL ...]
-  export  --state FILE --history REF [--conflict URL] [--troubleshooting URL]
-
-Client commands require B2_2_TOKEN. Serve binds only to 127.0.0.1.
-Prepare rebases selected commits locally. After you push to your own fork, pr uses your gh account.
-Export writes the index to stdout. See SUBMISSION.md for the complete workflow.`;
-
-const commands = {
-  init: ['state', 'repo', 'team-size', 'base', 'plan'],
-  serve: ['state', 'port'],
-  status: ['server'],
-  prepare: ['server', 'participant', 'onto'],
-  pr: ['server', 'title', 'body'],
-  record: ['server', 'head', 'account', 'issue', 'pr', 'review'],
-  export: ['state', 'history', 'conflict', 'troubleshooting'],
-};
-
-function options(command, args) {
-  if (!Object.hasOwn(commands, command)) throw new Error(`unknown command ${command}; use --help`);
-  return parseArgs({ args, options: Object.fromEntries(commands[command].map((name) => [
-    name, { type: 'string', multiple: name === 'review' },
-  ])) }).values;
+function review(repository, number, approvalBody, head) {
+  const pull = inspectPeerPull(repository, number);
+  if (!pull) {
+    console.log(`PR #${number} cannot be reviewed by the current account.`);
+    return 'skipped';
+  }
+  if (head && pull.headRefOid !== head) throw new Error(`PR #${number} has not reached the resolved commit`);
+  console.log(`Review PR #${number}: ${pull.title}\n${pull.diff}`);
+  console.log(approvePeerPull(repository, number, pull, approvalBody));
+  return 'approved';
 }
 
-function required(values, name) {
-  if (!values[name]) throw new Error(`--${name} is required`);
-  return values[name];
-}
+const stageNames = { issue: 'Issue', pull: 'PR', review: 'Review', merge: 'Merge', resolve: 'Resolve conflict' };
 
-function number(value, label) {
-  if (!/^\d+$/.test(value)) throw new Error(`--${label} must be an integer`);
-  return Number(value);
-}
-
-async function main([command, ...args]) {
-  if (!command || command === '--help') return console.log(usage);
-  if (command === '_select') return selectTodo(args[0], JSON.parse(process.env.B2_PICKS));
-  const values = options(command, args);
-  const get = (name) => required(values, name);
-  const connect = () => coordinator(get('server'), process.env.B2_2_TOKEN);
-
-  switch (command) {
-    case 'init': {
-      const repository = get('repo');
-      if (!isRepository(repository)) throw new Error('--repo must be OWNER/REPO');
-      const teamSize = number(get('team-size'), 'team-size');
-      rolesFor(teamSize, 1);
-      const base = resolveCommit(get('base'));
-      const tip = resolveCommit(get('plan'));
-      initializeState(get('state'), { repository, teamSize, base, tip, commits: planCommits(base, tip) });
-      break;
-    }
-    case 'serve': {
-      const port = number(values.port ?? '8212', 'port');
-      if (port > 65_535) throw new Error('--port must be between 0 and 65535');
-      const server = await listen(get('state'), port);
-      console.log(`http://127.0.0.1:${server.address().port}`);
-      break;
-    }
-    case 'status':
-      console.log(JSON.stringify(await connect().status(), null, 2));
-      break;
-    case 'prepare': {
-      const client = connect();
-      const status = await client.status();
-      const participant = number(get('participant'), 'participant');
-      if (participant !== status.participant) throw new Error('coordinator 403: token belongs to another participant');
-      if (status.progress[participant]?.pullRequest) throw new Error('evidence already recorded for this participant');
-      const result = prepareBranch(status.plan, participant, get('onto'));
-      if (!result) return console.log('No annotated commits assigned to this participant.');
-      const { branch, head } = result;
-      console.log(`Prepared ${branch} at ${head}.`);
-      try {
-        await client.record({ head });
-      } catch (error) {
-        throw new Error(`branch is ready locally but sync failed: ${error.message}. Retry with record --head ${head}.`);
-      }
-      break;
-    }
-    case 'pr': {
-      const title = get('title');
-      const body = get('body');
-      const client = connect();
-      const { participant, plan, progress } = await client.status();
-      const prepared = progress[participant];
-      if (!prepared) throw new Error('prepare and record your branch before opening a PR');
-      if (prepared.pullRequest) throw new Error(`PR already recorded: ${prepared.pullRequest}`);
-      requireNoGitOperation();
-      const branch = participantBranch(participant);
-      const head = resolveCommit(`refs/heads/${branch}`);
-      if (head !== prepared.head) throw new Error('local branch differs from the recorded head');
-      const record = createPullRequest({ repository: plan.repository, branch, head, title, body });
-      console.log(record.pullRequest);
-      try {
-        await client.record({ ...prepared, ...record });
-      } catch (error) {
-        throw new Error(`PR was opened, but sync failed: ${error.message}. Record the printed URL; do not open another PR.`);
-      }
-      break;
-    }
-    case 'record': {
-      requireNoGitOperation();
-      const head = resolveCommit(get('head'));
-      const record = await connect().record({
-        head, account: values.account, issue: values.issue, pullRequest: values.pr, reviews: values.review,
-      });
-      console.log(`Recorded ${record.head}.`);
-      break;
-    }
-    case 'export': {
-      const state = readState(get('state'));
-      process.stdout.write(renderSubmission(state, captureHistory(state.plan.base, get('history')), values));
-      break;
-    }
+function showProgress({ state, completed, total, approved, skipped, phase, participant, work, outcome, reason }) {
+  const count = `${completed}/${total}`;
+  if (state === 'done') {
+    console.log(`Submission workflow finished (${count}). Reviews approved: ${approved}; skipped: ${skipped}.`);
+  } else if (state === 'failed') {
+    console.error(`Submission workflow stopped (${count}). ${reason}`);
+    process.exitCode = 1;
+  } else {
+    const actor = participant === 1 ? 'coordinator' : `participant ${participant}`;
+    console.log(`[${count}] ${stageNames[phase]} · ${work} · ${actor} · ${outcome ?? state}`);
   }
 }
 
+function executeTask(task, { repository, participant, teamSize, metadata }) {
+  const work = metadata.work.find(({ id }) => id === task.work);
+  if (task.kind === 'review') return review(repository, task.number, work.approvalBody, task.head);
+  if (task.kind === 'resolve') {
+    const head = resolveBranch(repository, participant, work.exercise, task.number, metadata.resolutionCommit);
+    console.log(`Resolved PR #${task.number} at ${head}`);
+    return head;
+  }
+  if (task.kind === 'merge') {
+    console.log(mergePull(repository, task.number, task.issue, featureBranch(task.author, work.id), task.head));
+    return;
+  }
+
+  const values = { participant, target: work.seed ? participant % teamSize + 1 : participant };
+  const url = task.kind === 'issue'
+    ? openIssue(repository, values, work)
+    : openPull(repository, values, publishBranch(repository, participant, work.id), task.number, work);
+  console.log(url);
+  return Number(new URL(url).pathname.split('/').at(-1));
+}
+
+async function participate(address) {
+  let assignment;
+  await joinCoordinator(address, (task) => {
+    if (task.kind === 'assigned') {
+      assignment = task;
+      console.log(`Joined as participant ${task.participant}.`);
+      return;
+    }
+    return executeTask(task, assignment);
+  }, showProgress);
+}
+
+const [command, target, count, ...extra] = process.argv.slice(2);
 try {
-  await main(process.argv.slice(2));
+  if (command === 'start' && /^[\w-]+\/[\w.-]+$/.test(target ?? '') && !target.endsWith('/.') &&
+      !target.endsWith('/..') && /^[1-9]\d*$/.test(count ?? '') && Number.isSafeInteger(Number(count))
+      && Number(count) >= 2 && !extra.length) {
+    const server = await listen(() => {
+      const plan = resetSubmission(target, Number(count), (pushMain) => resetProtectedMain(target, pushMain));
+      closeOpenWork(target);
+      return plan;
+    }, 8212, executeTask, showProgress);
+    console.log(`http://127.0.0.1:${server.address().port}`);
+  } else if (command === 'join' && target && count === undefined) {
+    await participate(target);
+  } else {
+    throw new Error('usage: just submit start OWNER/REPO COUNT | just submit join URL');
+  }
 } catch (error) {
   console.error(`submission: ${error.message}`);
   process.exitCode = 1;
