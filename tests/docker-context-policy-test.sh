@@ -12,8 +12,9 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 cat >"$temporary/probe.Dockerfile" <<'EOF'
 FROM python:3.13.7-alpine3.22@sha256:9ba6d8cbebf0fb6546ae71f2a1c14f6ffd2fdab83af7fa5669734ef30ad48844
+ARG required_path
 COPY . /context/
-RUN test -f /context/verify/check.sh \
+RUN test -f "/context/$required_path" \
  && test ! -e /context/.env \
  && test ! -e /context/.env.local \
  && test ! -e /context/.local/input.zip \
@@ -32,15 +33,19 @@ for area in coursework environment; do
       printf 'Missing regular Docker context policy: %s\n' "$project" >&2
       exit 1
     }
+    required_path=verify/check.sh
+    if [ "$project" = "$root/coursework/B7-1" ]; then
+      required_path=study_desk/web.py
+    fi
     context=$(mktemp -d "$temporary/context.XXXXXX")
     cp "$project/.dockerignore" "$context/.dockerignore"
-    for file in verify/check.sh .env .env.local .local/input.zip \
+    for file in "$required_path" .env .env.local .local/input.zip \
       .git/config verify/unsafe/.env.production tests/unsafe/private.key src/unsafe/private.pem; do
       mkdir -p "$context/$(dirname "$file")"
       printf 'synthetic context policy probe\n' >"$context/$file"
     done
     if ! docker build --force-rm --network none --file "$temporary/probe.Dockerfile" \
-      --tag "$image" "$context" >"$temporary/build.log" 2>&1; then
+      --build-arg "required_path=$required_path" --tag "$image" "$context" >"$temporary/build.log" 2>&1; then
       printf 'Docker context policy failed: %s\n' "${project#"$root/"}" >&2
       cat "$temporary/build.log" >&2
       exit 1

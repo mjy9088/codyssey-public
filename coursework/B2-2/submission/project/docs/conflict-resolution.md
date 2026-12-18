@@ -15,7 +15,7 @@ and PR merge.
 ## Inspect the recorded conflicts
 
 The workflow writes one record per participant and exercise under
-[`docs/conflicts/`](conflicts/). Each record identifies the PR, both commits
+`docs/conflicts/`. Each record identifies the PR, both commits
 before the merge, the conflicting path and unmerged index stages, the
 resolution decision, and the test outcome. The commit that adds the record is
 the resolution merge commit.

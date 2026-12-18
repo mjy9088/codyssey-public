@@ -26,7 +26,7 @@ These results establish that the planned conflicts are reproducible.
 ## Check the team's GitHub and resolution records
 
 Use a real PR number and its linked issue number. Compare the authors and
-results with the [individual conflict records](conflicts/). To find a recorded
+results with the records generated under `docs/conflicts/`. To find a recorded
 resolution commit, run `git log -1 --format=%H origin/main -- docs/conflicts/participant-1-changelog.md`.
 
 ```sh

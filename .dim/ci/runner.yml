@@ -1,0 +1,7 @@
+jobs:
+  source:
+    command: |
+      set -eu
+      sh scripts/check-repository.sh
+      node --check coursework/B7-1/study_desk/static/site.js
+      UV_PYTHON=3.13.11 just --justfile coursework/B7-1/workflow.just _test-local
